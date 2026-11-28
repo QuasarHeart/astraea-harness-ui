@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Astraea Agent Workbench</title>
+<style>
+:root {
+  --bg:#0a0e14; --panel:#10161e; --panel2:#151d27; --panel3:#1a2431;
+  --border:#253141; --border2:#324155; --text:#dbe7f5; --muted:#8190a5;
+  --accent:#58a6ff; --cyan:#4dd4e7; --purple:#a78bfa; --green:#4ade80;
+  --red:#fb7185; --yellow:#fbbf24; --orange:#fb923c; --shadow:0 12px 32px rgba(0,0,0,.24);
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  --sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:13px;overflow:hidden}
+button,input,select{font:inherit}
+button{cursor:pointer}
+.icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+.topbar{height:58px;display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid var(--border);background:linear-gradient(180deg,#111823,#0d131b)}
+.brand{display:flex;align-items:center;gap:10px;min-width:245px}
+.logo{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--purple));color:#07111f;font-weight:900;font-size:16px;box-shadow:0 0 20px rgba(88,166,255,.22)}
+.brand-title{font-weight:700;letter-spacing:.01em}
+.brand-sub{color:var(--muted);font-size:11px;margin-top:2px}
+.top-status{display:flex;align-items:center;gap:9px;min-width:0}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px rgba(129,144,165,.1)}
+.dot.on{background:var(--green);box-shadow:0 0 0 3px rgba(74,222,128,.12),0 0 12px rgba(74,222,128,.35)}
+.dot.err{background:var(--red);box-shadow:0 0 0 3px rgba(251,113,133,.12)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:rgba(21,29,39,.7);font-size:11px;white-space:nowrap}
+.pill b{color:var(--text);font-weight:600}
+.pill.accent{border-color:rgba(88,166,255,.35);color:var(--accent);background:rgba(88,166,255,.07)}
+.top-spacer{flex:1}
+.metric{display:flex;align-items:baseline;gap:5px;color:var(--muted);font-size:11px}
+.metric strong{color:var(--text);font-family:var(--mono);font-size:12px;font-weight:600}
+.icon-btn{width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--border);border-radius:7px;background:var(--panel2);color:var(--muted)}
+.icon-btn:hover{color:var(--text);border-color:var(--border2);background:var(--panel3)}
+.workspace{height:calc(100vh - 58px);display:grid;grid-template-columns:282px minmax(420px,1fr) 344px;gap:1px;background:var(--border)}
+.panel{background:var(--panel);min-width:0;min-height:0}
+.sidebar{display:flex;flex-direction:column;overflow:hidden}
+.side-tabs{display:flex;gap:4px;padding:10px;border-bottom:1px solid var(--border)}
+.tab-btn{flex:1;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:12px}
+.tab-btn.active{background:var(--panel3);color:var(--text)}
+.side-scroll{overflow:auto;padding:14px}
+.field{margin-bottom:13px}
+.field label{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:11px;margin-bottom:6px}
+.field label span{color:#5f7086}
+input,select{width:100%;height:34px;padding:0 10px;color:var(--text);background:#0c121a;border:1px solid var(--border);border-radius:7px;outline:none}
+input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(88,166,255,.1)}
+input::placeholder{color:#526176}
+.check-row{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;margin:4px 0 14px}
+.check-row input{width:14px;height:14px;accent-color:var(--accent)}
+.btn{height:35px;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:1px solid transparent;border-radius:7px;font-weight:650;font-size:12px}
+.btn.primary{background:linear-gradient(135deg,#4f96f5,#6d7df3);color:#07111f;box-shadow:0 6px 18px rgba(88,166,255,.16)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.secondary{margin-top:8px;background:var(--panel2);border-color:var(--border);color:var(--text)}
+.btn:disabled{opacity:.45;cursor:default}
+.hint{color:#65768c;font-size:11px;line-height:1.65;margin-top:12px}
+.section-title{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:10px;letter-spacing:.12em;text-transform:uppercase;margin:18px 0 9px}
+.artifact{display:flex;align-items:center;gap:9px;padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--panel2);margin-bottom:7px}
+.artifact .icon{color:var(--cyan)}
+.artifact-body{min-width:0;flex:1}
+.artifact-name{font-family:var(--mono);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.artifact-meta{color:var(--muted);font-size:10px;margin-top:3px}
+.empty-small{color:var(--muted);font-size:11px;line-height:1.6;padding:10px 2px}
+.center{display:flex;flex-direction:column;overflow:hidden}
+.activity-toolbar{height:47px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--border);background:var(--panel)}
+.activity-title{font-weight:650;font-size:12px;margin-right:2px}
+.filters{display:flex;gap:4px}
+.filter-btn{padding:4px 8px;border:1px solid transparent;border-radius:999px;background:transparent;color:var(--muted);font-size:10px}
+.filter-btn.active{color:var(--accent);border-color:rgba(88,166,255,.3);background:rgba(88,166,255,.07)}
+.search{position:relative;margin-left:auto;width:190px}
+.search .icon{position:absolute;left:9px;top:9px;color:#5f7086}
+.search input{height:31px;padding-left:30px;font-size:11px}
+.auto-scroll{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:10px;white-space:nowrap}
+.auto-scroll input{width:13px;height:13px;accent-color:var(--accent)}
+.phase-stepper{display:flex;align-items:center;gap:6px;padding:11px 15px;border-bottom:1px solid var(--border);background:#0e151d;overflow:auto}
+.phase-node{display:flex;align-items:center;gap:6px;color:#5f7086;font-size:10px;white-space:nowrap}
+.phase-node .node-dot{width:7px;height:7px;border-radius:50%;border:1px solid #405069;background:transparent}
+.phase-node.active{color:var(--accent)}
+.phase-node.active .node-dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px rgba(88,166,255,.45)}
+.phase-node.done{color:var(--green)}
+.phase-node.done .node-dot{border-color:var(--green);background:var(--green)}
+.phase-line{width:20px;height:1px;background:#2a3748}
+.timeline{flex:1;overflow:auto;padding:16px 18px 40px;scroll-behavior:smooth}
+.empty-state{height:100%;display:grid;place-items:center;text-align:center;color:var(--muted)}
+.empty-state .empty-icon{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;margin:0 auto 14px;background:linear-gradient(135deg,rgba(88,166,255,.12),rgba(167,139,250,.12));border:1px solid var(--border);color:var(--accent)}
+.empty-state .empty-icon .icon{width:25px;height:25px}
+.empty-state h3{margin:0 0 7px;color:var(--text);font-size:15px}
+.empty-state p{max-width:390px;margin:0;line-height:1.7;font-size:12px}
+.phase-separator{display:flex;align-items:center;gap:10px;margin:18px 0 12px;color:var(--yellow);font-size:10px;letter-spacing:.09em;text-transform:uppercase}
+.phase-separator:before,.phase-separator:after{content:"";height:1px;background:linear-gradient(90deg,transparent,rgba(251,191,36,.3),transparent);flex:1}
+.turn{border:1px solid var(--border);border-radius:10px;background:linear-gradient(180deg,#121a24,#10161e);margin:0 0 13px;overflow:hidden;box-shadow:0 5px 18px rgba(0,0,0,.12)}
+.turn.running{border-color:rgba(88,166,255,.38);box-shadow:0 0 0 1px rgba(88,166,255,.05),0 8px 24px rgba(0,0,0,.18)}
+.turn-header{display:flex;align-items:center;gap:9px;padding:10px 12px;cursor:pointer;user-select:none}
+.turn-header:hover{background:rgba(255,255,255,.015)}
+.turn-index{font-family:var(--mono);font-size:10px;color:var(--accent);background:rgba(88,166,255,.08);border:1px solid rgba(88,166,255,.18);border-radius:5px;padding:3px 6px}
+.turn-title{font-weight:600;font-size:12px}
+.turn-meta{display:flex;gap:7px;align-items:center;color:var(--muted);font-size:10px;margin-top:3px}
+.turn-spacer{flex:1}
+.turn-status{font-size:10px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.turn-status.running{color:var(--accent)}
+.pulse{width:7px;height:7px;border-radius:50%;background:currentColor;animation:pulse 1.2s infinite}
+@keyframes pulse{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.15)}}
+.turn-body{padding:0 12px 12px;border-top:1px solid rgba(37,49,65,.7)}
+.turn.collapsed .turn-body{display:none}
+.event-card{border:1px solid var(--border);border-radius:8px;background:#0d141c;margin-top:9px;overflow:hidden}
+.event-card.model{border-left:3px solid var(--accent)}
+.event-card.reasoning{border-left:3px solid #64748b;background:#0e151d}
+.event-card.tool{border-left:3px solid var(--purple)}
+.event-card.result{border-left:3px solid var(--green)}
+.event-card.warning{border-left:3px solid var(--yellow);background:rgba(251,191,36,.035)}
+.event-card.error{border-left:3px solid var(--red);background:rgba(251,113,133,.035)}
+.event-card.system{border-left:3px solid #475569}
+.event-card.info{border-left:3px solid var(--cyan)}
+.event-head{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;user-select:none}
+.event-head:hover{background:rgba(255,255,255,.018)}
+.event-head .icon{color:var(--muted)}
+.event-card.model .event-head .icon{color:var(--accent)}
+.event-card.tool .event-head .icon{color:var(--purple)}
+.event-card.result .event-head .icon{color:var(--green)}
+.event-card.warning .event-head .icon{color:var(--yellow)}
+.event-card.error .event-head .icon{color:var(--red)}
+.event-title{font-size:11px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.event-sub{color:var(--muted);font-size:10px;margin-top:2px}
+.event-spacer{flex:1}
+.badge{font-size:9px;font-family:var(--mono);padding:2px 6px;border-radius:999px;border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+.badge.ok{color:var(--green);border-color:rgba(74,222,128,.25);background:rgba(74,222,128,.05)}
+.badge.fail{color:var(--red);border-color:rgba(251,113,133,.25);background:rgba(251,113,133,.05)}
+.badge.cache{color:var(--cyan);border-color:rgba(77,212,231,.25);background:rgba(77,212,231,.05)}
+.event-body{padding:0 10px 10px;border-top:1px solid rgba(37,49,65,.65)}
+.event-card.collapsed .event-body{display:none}
+pre{margin:8px 0 0;padding:9px 10px;border-radius:6px;background:#080d13;border:1px solid #1d2836;color:#b9c8da;font-family:var(--mono);font-size:10.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed rgba(37,49,65,.7);font-size:10.5px}
+.kv span{color:var(--muted)}
+.kv b{color:var(--text);font-weight:500;text-align:right;word-break:break-all}
+.tool-output{white-space:pre-wrap}
+.inspector{display:flex;flex-direction:column;overflow:hidden}
+.inspector-head{height:47px;display:flex;align-items:center;gap:8px;padding:0 13px;border-bottom:1px solid var(--border);font-weight:650;font-size:12px}
+.inspector-tabs{display:flex;gap:4px;margin-left:auto}
+.inspector-tab{padding:4px 8px;border:0;border-radius:5px;background:transparent;color:var(--muted);font-size:10px}
+.inspector-tab.active{background:var(--panel3);color:var(--text)}
+.inspector-content{flex:1;overflow:auto;padding:14px}
+.inspector-title{font-size:13px;font-weight:650;margin-bottom:4px}
+.inspector-sub{color:var(--muted);font-size:10.5px;margin-bottom:14px;word-break:break-all}
+.inspector-section{margin-top:15px}
+.inspector-section h4{margin:0 0 8px;color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+.inspector-empty{height:100%;display:grid;place-items:center;color:var(--muted);text-align:center;font-size:11px;line-height:1.7}
+.toast{position:fixed;right:18px;bottom:18px;z-index:20;padding:10px 14px;border:1px solid var(--border2);border-radius:8px;background:#17212d;color:var(--text);box-shadow:var(--shadow);font-size:11px;opacity:0;transform:translateY(8px);transition:.18s;pointer-events:none}
+.toast.show{opacity:1;transform:translateY(0)}
+.hidden{display:none!important}
+@media(max-width:1250px){.workspace{grid-template-columns:260px minmax(380px,1fr) 300px}.brand{min-width:220px}.search{width:150px}}
+@media(max-width:1050px){.workspace{grid-template-columns:250px minmax(380px,1fr)}.inspector{display:none}.brand-sub{display:none}.metric.optional{display:none}}
+@media(max-width:760px){.workspace{grid-template-columns:220px minmax(340px,1fr)}.topbar{padding:0 10px}.brand{min-width:0}.brand-title{font-size:12px}.top-status .pill:not(.accent){display:none}.activity-toolbar{flex-wrap:wrap;height:auto;padding:8px 10px}.search{width:140px}.auto-scroll{display:none}}
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l3 3v15H4V3z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6M12 18h8"/></symbol>
+  <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-5 2 3 3 0 0 0 1 5 3 3 0 0 0 4 4V4zM15 4a3 3 0 0 1 5 2 3 3 0 0 1-1 5 3 3 0 0 1-4 4V4zM9 9h6M9 15h6"/></symbol>
+  <symbol id="i-message" viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4z"/></symbol>
+  <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14 6a5 5 0 0 0-6 6L3 17l4 4 5-5a5 5 0 0 0 6-6l-4 4-3-3z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 21h20z"/><path d="M12 9v5M12 18h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1A7 7 0 0 0 15 6l-.3-2.5h-4L10 6a7 7 0 0 0-1.5 1.1l-2.4-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.4-1A7 7 0 0 0 10 18l.3 2.5h4L15 18a7 7 0 0 0 1.5-1.1l2.4 1 2-3.4-2-1.5a7 7 0 0 0 .1-1z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 10 6-10 6L2 9zM2 13l10 6 10-6M2 17l10 6 10-6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+</svg>
+<header class="topbar">
+  <div class="brand"><div class="logo">A</div><div><div class="brand-title">Astraea Agent Workbench</div><div class="brand-sub">Local harness · observable execution</div></div></div>
+  <div class="top-status"><span class="dot" id="dot"></span><span id="state">空闲</span><span class="pill accent" id="phasePill">phase -</span><span class="pill" id="modelPill">model -</span></div>
+  <div class="top-spacer"></div>
+  <div class="metric optional"><span>tokens</span><strong id="tokens">0</strong></div>
+  <div class="metric" title="已执行的工具调用次数"><span>tools</span><strong id="tools">0</strong></div>
+  <div class="metric optional"><span>elapsed</span><strong id="elapsed">00:00</strong></div>
+  <button class="icon-btn" id="clearBtn" title="清空当前视图"><svg class="icon"><use href="#i-layers"/></svg></button>
+</header>
+<main class="workspace">
+  <aside class="panel sidebar">
+    <div class="side-tabs"><button class="tab-btn active" data-side="run">运行配置</button><button class="tab-btn" data-side="artifacts">产物</button></div>
+    <div class="side-scroll" id="runPanel">
+      <div class="field"><label for="base_url">Base URL</label><input id="base_url" placeholder="https://integrate.api.nvidia.com/v1"></div>
+      <div class="field"><label for="api_key">API Key <span>仅驻内存</span></label><input id="api_key" type="password" placeholder="每次运行填写"></div>
+      <div class="field"><label for="model">Model</label><input id="model" placeholder="z-ai/glm-5.3-flash"></div>
+      <div class="field"><label for="task">任务</label><select id="task"></select></div>
+      <div class="field"><label for="timeout">任务超时（秒）</label><input id="timeout" type="number" value="1800" min="60" max="21600"></div>
+      <div class="field"><label for="effort">全局推理强度 <span>阶段留空时继承</span></label><select id="effort"><option value="">模型默认（不发送参数）</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max" selected>max</option></select></div>
+      <div class="section-title">分阶段推理强度</div>
+      <div class="field"><label for="effortRequirements">Requirements</label><select id="effortRequirements" data-phase-effort="requirements"><option value="">继承全局</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select></div>
+      <div class="field"><label for="effortPlan">Plan</label><select id="effortPlan" data-phase-effort="plan"><option value="">继承全局</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select></div>
+      <div class="field"><label for="effortExecute">Execute</label><select id="effortExecute" data-phase-effort="execute"><option value="">继承全局</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select></div>
+      <div class="field"><label for="effortVerify">Verify</label><select id="effortVerify" data-phase-effort="verify"><option value="">继承全局</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select></div>
+      <div class="field"><label for="effortRepair">Repair</label><select id="effortRepair" data-phase-effort="repair"><option value="">继承全局</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select></div>
+      <div class="field"><label for="structuredMode">结构化输出 <span>Strict / JSON Schema</span></label><select id="structuredMode"><option value="auto" selected>Auto — 支持则启用，不支持自动降级</option><option value="strict">Force Strict — 不安全 Schema 或 provider 拒绝则报错</option><option value="off">Off — 仅本地校验与修复</option></select></div>
+      <label class="check-row"><input id="verify" type="checkbox" checked> 启用独立验证与 repair</label>
+      <label class="check-row"><input id="officialGrade" type="checkbox" checked> Agent 完成后运行官方 grader</label>
+      <div class="field"><label for="gradeTimeout">官方评分超时（秒） <span>Docker / Harbor / uv</span></label><input id="gradeTimeout" type="number" value="3600" min="60" max="7200"></div>
+      <button class="btn primary" id="start"><svg class="icon"><use href="#i-play"/></svg>开始运行</button>
+      <button class="btn secondary" id="save"><svg class="icon"><use href="#i-save"/></svg>保存非敏感配置</button>
+      <div class="hint">模型名、Base URL、API Key 与分阶段推理强度均由本页设定。阶段选择“继承全局”时使用全局值。API Key 不写入浏览器本地存储，也不进入沙箱子进程环境。官方评分会导出新建/修改过的声明交付物，并在独立 verifier 容器中运行原版 grader；rubric / checks-judge 还需要可用的 judge 配置。</div>
+      <div class="section-title">运行信息</div>
+      <div id="runInfo"><div class="empty-small">启动任务后显示 run_id、沙箱路径与配置。</div></div>
+    </div>
+    <div class="side-scroll hidden" id="artifactsPanel"><div class="section-title">Artifacts</div><div id="artifacts"><div class="empty-small">文件写入后会在这里出现。</div></div></div>
+  </aside>
+  <section class="panel center">
+    <div class="activity-toolbar">
+      <div class="activity-title">Agent Activity</div>
+      <div class="filters"><button class="filter-btn active" data-filter="all">全部</button><button class="filter-btn" data-filter="model">模型</button><button class="filter-btn" data-filter="tool">工具</button><button class="filter-btn" data-filter="warning">异常</button></div>
+      <div class="search"><svg class="icon"><use href="#i-search"/></svg><input id="search" placeholder="搜索事件、路径、命令"></div>
+      <label class="auto-scroll"><input id="autoScroll" type="checkbox" checked> 自动滚动</label>
+    </div>
+    <div class="phase-stepper" id="phaseStepper"></div>
+    <div class="timeline" id="timeline">
+      <div class="empty-state" id="emptyState"><div><div class="empty-icon"><svg class="icon"><use href="#i-layers"/></svg></div><h3>准备观察 Agent 执行</h3><p>左侧配置模型与任务后开始运行。这里会按模型轮次展示推理、工具调用、工具结果、阶段切换与验证过程。</p></div></div>
+    </div>
+  </section>
+  <aside class="panel inspector">
+    <div class="inspector-head"><svg class="icon"><use href="#i-info"/></svg>Inspector<div class="inspector-tabs"><button class="inspector-tab active" data-inspector="details">详情</button><button class="inspector-tab" data-inspector="raw">Raw</button></div></div>
+    <div class="inspector-content" id="inspector"><div class="inspector-empty">点击时间线中的模型轮次、推理块或工具卡片查看完整输入、输出与元数据。</div></div>
+  </aside>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+const icon = name => `<svg class="icon"><use href="#i-${name}"/></svg>`;
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const pretty = value => JSON.stringify(value ?? {}, null, 2);
+const fmtDuration = value => value == null ? '-' : `${Number(value).toFixed(value < 10 ? 2 : 1)}s`;
+const fmtTime = ts => new Date((ts || 0) * 1000).toLocaleTimeString('zh-CN', {hour12:false});
+let tokens = 0, toolCount = 0, eventCount = 0, turnCount = 0;
+let activeTurn = null, lastTurn = null, currentPhase = 'received';
+let runStartedAt = 0, elapsedTimer = null, currentFilter = 'all', searchText = '';
+let toolCards = new Map(), artifacts = new Map(), inspectorMode = 'details', currentInspector = null;
+const streamBuf = {text:'', reason:'', tool:''};
+let flushTimer = null;
+
+function el(tag, cls, text) { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; }
+function toast(text) { $('toast').textContent = text; $('toast').classList.add('show'); setTimeout(() => $('toast').classList.remove('show'), 2200); }
+function setStatus(text, mode='') { $('state').textContent = text; $('dot').className = 'dot' + (mode ? ` ${mode}` : ''); }
+function updateElapsed() { if (!runStartedAt) return; const sec = Math.floor((Date.now() - runStartedAt) / 1000); $('elapsed').textContent = `${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`; }
+function renderEmptyState() {
+  $('timeline').innerHTML = '<div class="empty-state"><div><div class="empty-icon">' + icon('layers') + '</div><h3>准备观察 Agent 执行</h3><p>左侧配置模型与任务后开始运行。这里会按模型轮次展示推理、工具调用、工具结果、阶段切换与验证过程。</p></div></div>';
+}
+function resetRunView() {
+  if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer=null; } runStartedAt=0;
+  $('timeline').innerHTML = ''; tokens = 0; toolCount = 0; turnCount = 0; eventCount = 0;
+  activeTurn = null; lastTurn = null; toolCards.clear(); artifacts.clear(); currentPhase = 'received'; currentInspector = null;
+  $('tokens').textContent = '0'; $('tools').textContent = '0'; $('elapsed').textContent = '00:00'; $('phasePill').textContent = 'phase -';
+  $('modelPill').textContent = 'model -'; $('artifacts').innerHTML = '<div class="empty-small">文件写入后会在这里出现。</div>';
+  $('inspector').innerHTML = '<div class="inspector-empty">点击时间线中的模型轮次、推理块或工具卡片查看完整输入、输出与元数据。</div>';
+  renderPhaseStepper();
+}
+function switchSide(name) { document.querySelectorAll('[data-side]').forEach(b => b.classList.toggle('active', b.dataset.side === name)); $('runPanel').classList.toggle('hidden', name !== 'run'); $('artifactsPanel').classList.toggle('hidden', name !== 'artifacts'); }
+function renderPhaseStepper() {
+  const phases = [['requirements','Requirements'],['plan','Plan'],['execute','Execute'],['verify','Verify'],['repair','Repair'],['done','Done']];
+  const order = phases.map(p => p[0]); const current = currentPhase === 'survey' ? 'requirements' : currentPhase === 'package' || currentPhase === 'finalize' ? 'done' : currentPhase;
+  const idx = order.indexOf(current); $('phaseStepper').innerHTML = phases.map((p,i) => `<div class="phase-node ${i===idx?'active':i<idx?'done':''}"><span class="node-dot"></span>${p[1]}</div>${i<phases.length-1?'<span class="phase-line"></span>':''}`).join('');
+}
+function phaseSeparator(previous, phase) { const node = el('div','phase-separator',`${previous} → ${phase}`); $('timeline').appendChild(node); }
+function card(kind, title, sub='', iconName='info') {
+  const node = el('div',`event-card ${kind}`); node.dataset.kind = kind; node.dataset.search = `${title} ${sub}`.toLowerCase();
+  const head = el('div','event-head'); head.innerHTML = `${icon(iconName)}<div style="min-width:0"><div class="event-title">${esc(title)}</div>${sub?`<div class="event-sub">${esc(sub)}</div>`:''}</div><span class="event-spacer"></span><span class="badge">${fmtTime(Date.now()/1000)}</span>${icon('chevron')}`;
+  const body = el('div','event-body'); node.append(head,body); head.onclick = () => { node.classList.toggle('collapsed'); applyFilters(); };
+  $('timeline').appendChild(node); if ($('autoScroll').checked) $('timeline').scrollTop = $('timeline').scrollHeight; return {node,head,body};
+}
+function kv(container, key, value) { const row = el('div','kv'); row.append(el('span','',key),el('b','',value)); container.appendChild(row); }
+function pre(container, value) { const block = el('pre','',typeof value === 'string' ? value : pretty(value)); container.appendChild(block); return block; }
+function badge(text, cls='') { const b = el('span',`badge ${cls}`,text); return b; }
+function setInspector(title, sub, data, sections=[]) {
+  currentInspector = {title,sub,data,sections}; const root = $('inspector'); root.innerHTML = '';
+  root.append(el('div','inspector-title',title),el('div','inspector-sub',sub));
+  if (inspectorMode === 'raw') { pre(root,data); return; }
+  for (const section of sections) { root.append(el('div','inspector-section')); const h = el('h4','',section.title); root.lastElementChild.appendChild(h); if (section.kv) for (const [k,v] of section.kv) kv(root.lastElementChild,k,v); if (section.text != null) pre(root.lastElementChild,section.text); if (section.json != null) pre(root.lastElementChild,section.json); }
+  if (!sections.length && data != null) pre(root,data);
+}
+function beginTurn(request) {
+  if (activeTurn) { activeTurn.status.className='turn-status'; activeTurn.status.textContent='interrupted'; activeTurn.node.classList.remove('running'); }
+  turnCount += 1; const node = el('div','turn running'); node.dataset.search = `turn ${turnCount} ${request.model||''} ${request.reasoning_effort||''}`.toLowerCase();
+  const head = el('div','turn-header'); head.innerHTML = `<span class="turn-index">T${String(turnCount).padStart(2,'0')}</span><div><div class="turn-title">模型轮次</div><div class="turn-meta"><span>${esc(request.model||'model')}</span><span>·</span><span>effort ${esc(request.reasoning_effort||'(provider default)')}</span><span>·</span><span>${request.messages_total??'?'} messages</span><span>·</span><span>structured ${esc(request.structured_output_mode||'?')} / strict=${Boolean(request.strict_tools)} / skipped=${(request.strict_tools_skipped||[]).length} / rf=${Boolean(request.response_format_enabled)}</span></div></div><span class="turn-spacer"></span><span class="turn-status running"><span class="pulse"></span>running</span>${icon('chevron')}`;
+  const body = el('div','turn-body'); node.append(head,body); $('timeline').appendChild(node);
+  head.onclick = () => { node.classList.toggle('collapsed'); applyFilters(); };
+  const turn = {node,head,body,request,status:head.querySelector('.turn-status'),reason:null,output:null,toolList:null,response:null,reasonText:'',outputText:''}; activeTurn = lastTurn = turn;
+  setInspector(`Turn ${turnCount} · Request`, request.model||'', request, [{title:'Request',kv:[['model',request.model||'-'],['effort',request.reasoning_effort||'(not sent)'],['structured',request.structured_output_mode||'-'],['strict_tools',request.strict_tools??false],['strict_skipped',(request.strict_tools_skipped||[]).join(', ')||'-'],['response_format',request.response_format_enabled??false],['max_tokens',request.max_tokens??'-'],['messages',request.messages_total??'-'],['tool_schemas',(request.tools||[]).length],['timeout',request.timeout_sec??'-']]}]);
+  return turn;
+}
+function ensureReason(turn) { if (turn.reason) return turn.reason; const c = card('reasoning','隐藏推理','streaming','brain'); c.node.classList.add('collapsed'); turn.reason = c; turn.body.appendChild(c.node); c.head.onclick = () => { c.node.classList.toggle('collapsed'); applyFilters(); }; return c; }
+function ensureOutput(turn) { if (turn.output) return turn.output; const c = card('model','可见输出','streaming','message'); turn.output = c; turn.body.appendChild(c.node); return c; }
+function ensureToolList(turn) { if (turn.toolList) return turn.toolList; const c = card('tool','工具活动','','tool'); c.node.classList.add('collapsed'); turn.toolList = c; turn.body.appendChild(c.node); return c; }
+function appendReason(text) { const turn = activeTurn || lastTurn; if (!turn) return; const c = ensureReason(turn); turn.reasonText += text; c.body.textContent = turn.reasonText; c.node.dataset.search = `hidden reasoning ${turn.reasonText}`.toLowerCase(); }
+function appendOutput(text) { const turn = activeTurn || lastTurn; if (!turn) return; const c = ensureOutput(turn); turn.outputText += text; c.body.textContent = turn.outputText; c.node.dataset.search = `model output ${turn.outputText}`.toLowerCase(); }
+function scheduleFlush() { if (flushTimer) return; flushTimer = setTimeout(flushNow,100); }
+function flushNow() { if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; } if (streamBuf.reason) appendReason(streamBuf.reason); if (streamBuf.text) appendOutput(streamBuf.text); streamBuf.reason=''; streamBuf.text=''; if ($('autoScroll').checked) $('timeline').scrollTop = $('timeline').scrollHeight; applyFilters(); }
+function toolCard(call, turn) {
+  const target = turn || activeTurn || lastTurn; const list = target ? ensureToolList(target) : null; const host = list ? list.body : $('timeline');
+  const c = card('tool',call.name,call.id,'tool'); if (list) host.appendChild(c.node); c.body.appendChild(el('pre','',pretty(call.arguments||{})));
+  c.head.onclick = () => { c.node.classList.toggle('collapsed'); setInspector(call.name,call.id,call,[{title:'Arguments',json:call.arguments||{}}]); applyFilters(); };
+  toolCards.set(call.id,c); return c;
+}
+function updateToolResult(result, duration) {
+  const id = result.tool_call_id || result.id; let c = toolCards.get(id); if (!c) c = toolCard({id,name:result.name,arguments:{}},activeTurn||lastTurn);
+  c.node.classList.remove('tool'); c.node.classList.add(result.ok?'result':'error'); c.node.dataset.kind = result.ok?'result':'error';
+  c.head.querySelector('.event-title').textContent = result.name || 'tool'; c.head.querySelector('.event-sub').textContent = `${id||''} · ${fmtDuration(duration)}`;
+  c.head.querySelectorAll('.badge').forEach(b=>b.remove()); c.head.insertBefore(badge(result.ok?'ok':'failed',result.ok?'ok':'fail'),c.head.querySelector('.event-spacer'));
+  c.body.innerHTML=''; const output = el('pre','tool-output',result.content||''); c.body.appendChild(output);
+  const meta = result.metadata||{}; if (meta.cache_hit) { c.head.insertBefore(badge('cache hit','cache'),c.head.querySelector('.event-spacer')); }
+  if (meta.path || meta.artifact?.path) addArtifact(meta.path || meta.artifact.path,meta);
+  c.head.onclick = () => { c.node.classList.toggle('collapsed'); setInspector(result.name||'Tool',id,{call:callFor(id),result,duration},[{title:'Status',kv:[['ok',result.ok],['duration',fmtDuration(duration)],['cache_hit',meta.cache_hit??false]]},{title:'Output',text:result.content||''},{title:'Metadata',json:meta}]); applyFilters(); };
+  c.node.dataset.search = `${result.name||''} ${id||''} ${result.content||''} ${pretty(meta)}`.toLowerCase();
+}
+function callFor(id) { const call = toolCards.get(id)?._call; return call || {id}; }
+function addArtifact(path, metadata) { if (!path || artifacts.has(path)) return; artifacts.set(path,metadata); const root=$('artifacts'); if (artifacts.size===1) root.innerHTML=''; const item=el('div','artifact'); item.innerHTML=`${icon('file')}<div class="artifact-body"><div class="artifact-name">${esc(path)}</div><div class="artifact-meta">${esc(metadata.artifact?.status||metadata.status||'written')} · ${esc(metadata.size??'-')} bytes</div></div>`; item.onclick=()=>setInspector(path,'Artifact',metadata,[{title:'Artifact',kv:[['path',path],['status',metadata.artifact?.status||metadata.status||'-'],['size',metadata.size??'-'],['sha256',metadata.sha256||'-']]},{title:'Metadata',json:metadata}]); root.appendChild(item); }
+function addWarning(title,data,kind='warning') { const c=card(kind,title,data.reason||data.trigger||data.error||'','alert'); const turn=activeTurn||lastTurn; if (turn) turn.body.appendChild(c.node); pre(c.body,data); c.head.onclick=()=>{c.node.classList.toggle('collapsed');setInspector(title,'',data,[{title:'Event',json:data}]);applyFilters();}; }
+function applyFilters() { document.querySelectorAll('.event-card').forEach(node => { const kind=node.dataset.kind; const okKind=currentFilter==='all'||(currentFilter==='model'&&['model','reasoning'].includes(kind))||(currentFilter==='tool'&&['tool','result','info'].includes(kind))||(currentFilter==='warning'&&['warning','error'].includes(kind)); const okSearch=!searchText||(node.dataset.search||'').includes(searchText); node.classList.toggle('hidden',!okKind||!okSearch); }); }
+function renderEvent(e) {
+  eventCount += 1; const name=e.name||'', d=e.data||{};
+  if (name==='phase.changed') { currentPhase=d.phase||currentPhase; $('phasePill').textContent=`phase ${currentPhase}`; renderPhaseStepper(); phaseSeparator(d.previous||'-',currentPhase); setInspector('Phase changed',currentPhase,d,[{title:'Transition',kv:[['previous',d.previous||'-'],['phase',currentPhase]]}]); return; }
+  if (name==='execute.mode_changed') { $('phasePill').textContent=`phase ${currentPhase} · ${d.mode||'execute'}`; const c=card('system',d.mode==='baseline'?'Baseline mode':d.mode==='feasibility'?'Feasibility mode':'Optimize mode',d.mode||'','info'); c.node.classList.add('collapsed'); pre(c.body,d); setInspector('Execute mode',d.mode||'',d,[{title:'Mode',kv:[['mode',d.mode||'-'],['baseline_created',d.baseline_created??false]]}]); return; }
+  if (name==='execute.baseline_created') { addWarning('Baseline created',d,'info'); setInspector('Baseline created',d.tool||'',d,[{title:'Baseline',kv:[['tool',d.tool||'-'],['path',d.path||'-'],['elapsed',fmtDuration(d.elapsed_sec)],['model_calls',d.model_calls??0],['tool_calls',d.tool_calls??0]]}]); return; }
+  if (name==='model.request') { const req=d.request||{}; $('modelPill').textContent=`model ${req.model||d.model||'-'}`; beginTurn({...req,model:req.model||d.model,timeout_sec:d.timeout_sec,structured_output_mode:d.structured_output_mode,strict_tools:d.strict_tools,strict_tools_skipped:d.strict_tools_skipped||[],response_format_enabled:d.response_format_enabled}); return; }
+  if (name==='model.stream_chunk') { const delta=(d.chunk?.choices||[])[0]?.delta||{}; if (delta.reasoning_content) streamBuf.reason+=delta.reasoning_content; if (delta.content) streamBuf.text+=delta.content; for (const t of delta.tool_calls||[]) if (t.function?.name && activeTurn) { activeTurn.status.className='turn-status running'; activeTurn.status.innerHTML='<span class="pulse"></span>calling '+esc(t.function.name); } scheduleFlush(); return; }
+  if (name==='model.response') { flushNow(); const turn=activeTurn||lastTurn; const r=d.response||{}; if (!turn) return; turn.response=r; turn.status.className='turn-status'; turn.status.textContent=r.finish_reason||'done'; turn.node.classList.remove('running'); if (r.text && turn.outputText!==r.text) { const c=ensureOutput(turn); turn.outputText=r.text; c.body.textContent=r.text; } const summary=card('model','轮次结束',`finish=${r.finish_reason||'-'} · in=${r.usage?.input_tokens??0} · out=${r.usage?.output_tokens??0}`,'check'); summary.node.classList.add('collapsed'); turn.body.appendChild(summary.node); pre(summary.body,r); if (r.usage) tokens+=(r.usage.input_tokens||0)+(r.usage.output_tokens||0); $('tokens').textContent=tokens.toLocaleString(); setInspector(`Turn ${turnCount} · Response`,r.finish_reason||'',r,[{title:'Usage',kv:[['input',r.usage?.input_tokens??0],['output',r.usage?.output_tokens??0],['cache_read',r.usage?.cache_read_tokens??0]]},{title:'Finish',kv:[['reason',r.finish_reason||'-'],['tool_calls',(r.tool_calls||[]).length]]},{title:'Text',text:r.text||''}]); activeTurn=null; return; }
+  if (name==='tool.call') { const call=d.call||{}; const c=toolCard(call,activeTurn||lastTurn); c._call=call; toolCount+=1; $('tools').textContent=toolCount; return; }
+  if (name==='tool.result') { updateToolResult(d.result||{},d.duration_sec); return; }
+  if (name==='model.reasoning') { const turn=activeTurn||lastTurn; if (turn) { const c=ensureReason(turn); if (!turn.reasonText) c.body.textContent=`reasoning_chars=${d.reasoning_chars??0}`; c.head.querySelector('.event-sub').textContent=`${d.reasoning_chars??0} chars · finish=${d.finish_reason||'-'}`; } return; }
+  if (name==='model.reasoning_cap'||name==='model.transport_timeout'||name==='execute.reasoning_cap_recovery'||name==='execute.length_recovery'||name==='execute.output_recovery_limit'||name==='execute.no_progress_detected'||name==='execute.baseline_timeout'||name==='execute.baseline_action_rejected'||name==='execute.transport_timeout'||name==='planning.transport_timeout'||name==='verification.transport_timeout'||name==='verification.incomplete'||name==='model.context_recovery'||name==='model.retry') { addWarning(name,d); return; }
+  if (name==='task_state.updated') { const c=card('system','Task state updated',`${d.payload_chars||0} chars · ${d.accepted_records||0} accepted`,'info'); c.node.classList.add('collapsed'); pre(c.body,d); return; }
+  if (name==='tool.read_cache_hit') { const c=card('info','Read cache hit',d.path||'','check'); c.node.classList.add('collapsed'); return; }
+  if (name==='grader.started') { setStatus('官方评分中','on'); const c=card('info','Official grader started',d.task_id||'','check'); pre(c.body,d); setInspector('Official grader','running',d,[{title:'Stage',kv:[['task',d.task_id||'-'],['status','running']]}]); return; }
+  if (name==='grader.artifacts_exported') { const c=card('info','Official artifacts exported',`${d.changed_files??0} changed · ${d.deleted_files??0} deleted · ${d.skipped??0} skipped`,'file'); pre(c.body,d); setInspector('Official artifacts','exported',d,[{title:'Export',kv:[['changed',d.changed_files??0],['deleted',d.deleted_files??0],['skipped',d.skipped??0],['path',d.artifacts_path||'-']]},{title:'Warnings',json:d.warnings||[]}]); return; }
+  if (name==='grader.verifier_started') { const c=card('system','Official verifier started',`${d.grading||'checks'} · isolated container`,'terminal'); c.node.classList.add('collapsed'); pre(c.body,d); return; }
+  if (name==='grader.completed') { setStatus('评分完成','on'); const score=Number(d.score).toFixed(6); const c=card('result','Official grade',`score ${score} · reward ${d.reward??'-'} · ${d.grading||'checks'}`,'check'); pre(c.body,d); setInspector('Official grade',d.task_id||'',d,[{title:'Score',kv:[['normalized',score],['reward',d.reward??'-'],['grading',d.grading||'-'],['judge',d.judge_model||'-'],['results',d.results_path||'-']]},{title:'Result',json:d}]); return; }
+  if (name==='grader.failed') { setStatus('评分失败','err'); const c=card('error','Official grader failed',d.error||'','alert'); pre(c.body,d); setInspector('Official grader','failed',d,[{title:'Failure',text:d.error||''},{title:'Log',text:d.log_path||'-'}]); return; }
+  if (name==='task.completed'||name==='task.error'||name==='task.failed') { flushNow(); const ok=name==='task.completed'; setStatus(name,ok?'on':'err'); if (elapsedTimer) clearInterval(elapsedTimer); const gradeNote=ok&&d.grader_status==='not_run'?'\n\n[Local harness only] Official grader was not run; no final score is available.':ok&&['queued','running'].includes(d.grader_status)?'\n\n[Official grading] The independent verifier stage is queued/running.':''; const c=card(ok?'info':'error',name,(d.final_message||d.error||'')+gradeNote,ok?'check':'alert'); pre(c.body,d); setInspector(name,'',d,[{title:'Result',text:(d.final_message||d.error||'')+gradeNote}]); return; }
+  if (name==='model.completed'||name==='tool.started'||name==='tool.completed'||name==='tool.failed') return;
+  if (name.startsWith('verification.')||name.startsWith('execute.')||name.startsWith('skill_review')||name.startsWith('mcp.')||name.startsWith('ple.')||name==='usage.report_failed') { const c=card(name.includes('failed')?'error':'system',name,'','info'); c.node.classList.add('collapsed'); pre(c.body,d); }
+}
+async function loadTasks() { const r=await fetch('/api/tasks'); const data=await r.json(); $('task').innerHTML=data.tasks.map(t=>`<option value="${esc(t.id)}">${esc(t.id)} [${esc(t.grading)}]</option>`).join(''); }
+const phaseEffortIds={requirements:'effortRequirements',plan:'effortPlan',execute:'effortExecute',verify:'effortVerify',repair:'effortRepair'};
+function readPhaseEfforts() { return Object.fromEntries(Object.entries(phaseEffortIds).map(([phase,id])=>[phase,$(id).value])); }
+function saveCfg() { localStorage.setItem('astraea-ui-cfg',JSON.stringify({base_url:$('base_url').value,model:$('model').value,task_id:$('task').value,timeout:$('timeout').value,verify:$('verify').checked,official_grade:$('officialGrade').checked,grade_timeout:$('gradeTimeout').value,effort:$('effort').value,phase_efforts:readPhaseEfforts(),structured_mode:$('structuredMode').value})); toast('已保存非敏感配置'); }
+function restoreCfg() { try { const cfg=JSON.parse(localStorage.getItem('astraea-ui-cfg')||'null'); if (!cfg) return; $('base_url').value=cfg.base_url||''; $('api_key').value=''; $('model').value=cfg.model||''; $('timeout').value=cfg.timeout||1800; $('verify').checked=cfg.verify!==false; $('officialGrade').checked=cfg.official_grade!==false; $('gradeTimeout').value=cfg.grade_timeout||3600; $('effort').value=cfg.effort??'max'; $('structuredMode').value=cfg.structured_mode??'auto'; for (const [phase,id] of Object.entries(phaseEffortIds)) $(id).value=cfg.phase_efforts?.[phase]??''; if (cfg.task_id) $('task').value=cfg.task_id; } catch {} }
+async function startRun() {
+  const phaseEfforts=readPhaseEfforts();
+  const payload={base_url:$('base_url').value.trim(),api_key:$('api_key').value.trim(),model:$('model').value.trim(),task_id:$('task').value,timeout_sec:parseInt($('timeout').value,10)||1800,verify:$('verify').checked,official_grade:$('officialGrade').checked,grade_timeout_sec:parseInt($('gradeTimeout').value,10)||3600,reasoning_effort:$('effort').value,phase_reasoning_efforts:phaseEfforts,structured_output_mode:$('structuredMode').value};
+  if (!payload.base_url||!payload.api_key||!payload.model) { toast('请填写 Base URL / API Key / Model'); return; }
+  $('start').disabled=true; resetRunView(); runStartedAt=Date.now(); elapsedTimer=setInterval(updateElapsed,1000); setStatus('启动中','on');
+  $('runInfo').innerHTML=''; kv($('runInfo'),'task',payload.task_id); kv($('runInfo'),'model',payload.model); kv($('runInfo'),'effort',payload.reasoning_effort||'(provider default)'); kv($('runInfo'),'phase_effort',Object.entries(phaseEfforts).map(([phase,value])=>`${phase}=${value||payload.reasoning_effort||'default'}`).join(' · ')); kv($('runInfo'),'structured',payload.structured_output_mode); kv($('runInfo'),'official_grade',payload.official_grade?`yes · ${payload.grade_timeout_sec}s`:'no');
+  let res; try { const r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); res=await r.json(); if (!r.ok) throw new Error(res.error||'启动失败'); } catch (err) { if (elapsedTimer) clearInterval(elapsedTimer); elapsedTimer=null; runStartedAt=0; toast(String(err.message||err)); $('start').disabled=false; setStatus('启动失败','err'); return; }
+  kv($('runInfo'),'run_id',res.run_id); kv($('runInfo'),'sandbox',res.sandbox); setStatus('运行中','on');
+  const es=new EventSource('/api/events/'+res.run_id); es.onmessage=ev=>{try{renderEvent(JSON.parse(ev.data));}catch(err){console.error(err);}}; es.addEventListener('done',()=>{es.close();$('start').disabled=false;}); es.onerror=()=>{es.close();$('start').disabled=false;if($('state').textContent==='运行中')setStatus('连接断开','err');};
+}
+document.querySelectorAll('[data-side]').forEach(b=>b.onclick=()=>switchSide(b.dataset.side));
+document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{currentFilter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.classList.toggle('active',x===b));applyFilters();});
+document.querySelectorAll('[data-inspector]').forEach(b=>b.onclick=()=>{inspectorMode=b.dataset.inspector;document.querySelectorAll('[data-inspector]').forEach(x=>x.classList.toggle('active',x===b));if(currentInspector)setInspector(currentInspector.title,currentInspector.sub,currentInspector.data,currentInspector.sections);});
+$('search').oninput=e=>{searchText=e.target.value.trim().toLowerCase();applyFilters();};
+$('save').onclick=saveCfg; $('start').onclick=startRun;
+$('clearBtn').onclick=()=>{if($('start').disabled){toast('运行中不能清空');return;}resetRunView();renderEmptyState();setStatus('空闲');$('runInfo').innerHTML='<div class="empty-small">启动任务后显示 run_id、沙箱路径与配置。</div>';};
+loadTasks().then(restoreCfg); renderPhaseStepper();
+</script>
+</body>
+</html>
