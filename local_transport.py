@@ -9,6 +9,7 @@ import base64
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 MAX_OUTPUT = 16 * 1024 * 1024
@@ -134,12 +135,11 @@ class LocalSandboxTransport:
                             if not self._is_sensitive_env(key)
                         },
                         "PYTHONUNBUFFERED": "1",
-                        # The sandbox's python3 must be the Kaggle conda env
-                        # (rich stack: pandas/openpyxl/scipy/ifcopenshell),
-                        # not the conda base that happens to be first on PATH.
+                        # Use the same Python environment as the UI server so
+                        # sandbox commands see its installed engineering stack.
                         "PATH": os.pathsep.join(
                             [
-                                "/home/yys/miniconda3/envs/kaggle/bin",
+                                str(Path(sys.executable).resolve().parent),
                                 os.environ.get("PATH", ""),
                             ]
                         ),

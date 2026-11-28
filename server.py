@@ -3,7 +3,7 @@
 Serves a browser UI that runs the real harness + real model against a
 per-task local sandbox directory. Lives outside the harness codebase.
 
-Usage (conda kaggle env):
+Usage:
     python server.py [--host 0.0.0.0] [--port 8765]
 """
 from __future__ import annotations
@@ -20,6 +20,7 @@ import tomllib
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parent
 HARNESS_SRC = ROOT.parent / "astraea-agent" / "src"
@@ -37,6 +38,7 @@ from astraea_agent.config import (
 )
 from astraea_agent.contracts import TaskEnvelope, TaskLimits
 from astraea_agent.observability import Observer
+from astraea_agent.ple import PLETransport
 from local_transport import LocalSandboxTransport
 from official_grading import GradingError, grade_run, write_deliverable_baseline
 
@@ -236,7 +238,10 @@ def run_task(run_id: str, cfg: dict) -> None:
             {"source": "emit", "name": ev.name, "data": ev.data, "ts": ev.timestamp},
         )
     )
-    transport = LocalSandboxTransport(entry["sandbox"], observer=observer)
+    transport = cast(
+        PLETransport,
+        LocalSandboxTransport(entry["sandbox"], observer=observer),
+    )
 
     os_env_backup = {
         k: __import__("os").environ.get(k)

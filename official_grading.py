@@ -80,7 +80,7 @@ def _ple_modules() -> tuple[Any, Any, Any]:
     if str(PLE_ROOT) not in sys.path:
         sys.path.insert(0, str(PLE_ROOT))
     try:
-        from kit import artifacts, capture, export
+        from kit import artifacts, capture, export  # type: ignore[import-not-found]
     except ImportError as exc:
         raise GradingError(f"official PLE kit could not be loaded: {exc}") from exc
     return artifacts, capture, export

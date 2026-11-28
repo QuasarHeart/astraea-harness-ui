@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import queue
 import sys
 from pathlib import Path
@@ -337,4 +338,4 @@ def test_agent_subprocess_environment_excludes_grader_credentials(tmp_path: Path
     assert result["exit_code"] == 0
     assert "OPENAI_API_KEY" not in captured
     assert "ASTRAEA_MODEL_NAME" not in captured
-    assert captured["PATH"].startswith("/home/yys/miniconda3/envs/kaggle/bin")
+    assert captured["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).resolve().parent)

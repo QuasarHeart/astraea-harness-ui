@@ -1,37 +1,108 @@
-# Astraea Harness 本地测试台（Agent 无 Docker，官方评分使用 Docker）
+# Astraea Harness UI
 
-在浏览器里测 harness + 真实 AI：填 Base URL / API Key / Model / 任务，
-本地沙箱跑全程。界面是现代 AI IDE 三栏工作台：左侧运行配置与产物，中间按模型轮次展示推理、工具调用、结果和阶段切换，右侧提供事件检查器与 Raw JSON。
+`astraea-harness-ui` 是独立的本地测试台：在浏览器中配置模型与任务，使用 `astraea-agent` 的真实 Runtime 和模型调用完成执行，并可选地在 Agent 结束后运行官方 PLE grader。
 
-## 启动（conda kaggle 环境）
+Agent 与 grader 处于不同阶段：Agent 不能读取 `tests/` 或评分器；评分阶段只接收按官方契约导出的交付物，并在独立 verifier 容器中运行原版 grader。
 
-```bash
-/home/yys/miniconda3/envs/kaggle/bin/python /home/yys/astraea/harness-ui/server.py --port 8765
+## 目录布局
+
+推荐将两个仓库与上游 PLE 工具克隆为同级目录：
+
+```text
+astraea/
+├── astraea-agent/
+├── astraea-harness-ui/
+├── ple/
+└── ple-dev-tasks/
 ```
 
-然后在 Windows 宿主机浏览器打开 `http://localhost:8765`。
+`astraea-harness-ui` 通过相对路径查找 `../astraea-agent/src`、`../ple-dev-tasks/tasks` 和 `../ple`，不依赖个人绝对路径。
 
-## 说明
+## 启动
 
-- 代码在 `harness-ui/` 目录下，和 `astraea-agent/` 完全分开，不改 harness。
-- 每个任务复制一份世界到 `harness-ui/runs/<run_id>/sandbox/`，不使用硬链接，append 和原地编辑不会污染任务源文件；Agent 本身不重建 Docker。启用官方评分时，评分阶段额外使用 Docker/Harbor。
-- 推理强度支持全局回退与 Requirements / Plan / Execute / Verify / Repair 五阶段独立设置；阶段留空时继承全局。模型请求事件和运行详情会显示每次实际生效值。
-- API Key 只驻内存，不写浏览器本地存储、不落盘；沙箱子进程会移除 `ASTRAEA_*`、API Key、Token、Secret、Password 类环境变量；审计日志走 harness 自带的脱敏。
-- 本地沙箱不是安全隔离边界，仍在宿主用户权限下运行 shell，仅用于可信任务的本地测试。
-- 无真实模型 credentials 时，模型调用会重试失败，界面上能看到整条链路走到哪。
-- MCP 服务在本地模式下不可用（返回失败走降级路径），这也是在测的降级行为。
-- 同一时间只跑一个任务；超时在界面上填（默认 1800 秒）。
-- 时间线支持模型/工具/异常过滤、全文搜索、折叠与自动滚动；模型请求会显示实际 reasoning_effort 与 structured/strict/response_format 状态。
-- 结构化输出支持 Auto / Force Strict / Off；Auto 会在 provider 拒绝 strict 或 response_format 时自动降级，本地非 Google 模型仍可测试。
-- Execute 先进入 Baseline mode，只允许 `write_file` / `run_command`。写入会重新读取真实文件，命令必须产生非空工作区差分；只读命令、空文件和未变化空壳不会切到 Optimize mode。Baseline 后若 hard constraints 未解决，会进入 Feasibility mode，要求 checker/evidence/ledger 闭环后再优化。不再发送 `tool_choice=required`，行动约束由工具集、Prompt 和循环门禁完成。
-- 阶段事件只通过 audit 通道推送，避免橙色阶段切换重复显示；顶部 tools 统计已执行调用，Inspector 的 tool_schemas 统计本轮可用 Schema。
-- A 方案当前配置：推理软上限 1800 秒、首次真实工件硬截止 1800 秒、旧 Execute baseline 外层 deadline 1800 秒、单次模型调用总超时 2700 秒；隐藏推理字符上限 360,000，全局输出预算 393,216（DeepSeek 使用 provider 上限，其他模型受各自 ceiling 限制）。推理强度按阶段解析，不再由单一全局值统一覆盖。
-- Skill Review 仍为异步独立审查，首次请求与 reformat retry 共享 180 秒总上限，不阻塞主执行。
-- 模型流读取、关闭和调用清理均有硬超时；raw reasoning chunk 按 0.5 秒合并写审计。审计使用后台队列并保留完整 request、response、reasoning 和工具原始内容；单文件约 200MB 自动轮转，不截断执行过程。
-- Agent 默认在完成后自动进入官方评分阶段：先按官方 dev-set 契约导出新建/修改过的声明交付物（含 `final_message.md`、`deleted.txt`、`manifest.json`），再调用 `ple/eval/run.py --artifacts --tasks <id> --tasks-dir ple-dev-tasks/tasks`。原版 grader 在 Harbor 的独立 verifier 容器中运行，Agent 代码不导入 grader，也不读取 `tests/`。
-- 官方评分需要本机可用的 `uv`、Harbor 0.20.0 和 Docker daemon；`rubric` / `checks-judge` 还需要 judge。未配置 `JUDGE_*` 时使用本次运行的模型作为本地 judge，并在结果中明确提示它与 leaderboard judge 不同；`local.env` 中的 `JUDGE_*` 优先。
-- 评分结果写入 `runs/<run_id>/official-grade.json`，原始官方结果在 `runs/<run_id>/grading/official/results.json`，verifier 日志在 `grading/official/grader.log`，可提交 artifacts 在 `grading/entry/artifacts/`。UI 的 `score` 是官方归一化分数（0–1），`reward` 是官方原始 reward；grader 失败不会改变 Agent 的完成状态或交付物。
-- 本地沙箱不启动任务 MCP 服务、不复制私有 `/app/tools`，因此 collect hook 或依赖服务的任务会保留 fidelity warning；分数仍是官方 verifier 对已导出 artifacts 的真实评分，但不等于完整 Docker 环境的端到端复现。
-- SQLite checkpoint 在每个阶段切换和主执行工具轮次后保存 TaskState；当前不自动 resume。幂等重放只覆盖非 append 的 `write_file`，不会缓存通用 shell 命令。
-- Package preflight 会刷新真实交付文件并检查空文件、缺失契约交付物、IFC schema、验证 error、Constraint Ledger 和显式 violated 约束；失败时阶段进入 `ABORTED`，不再进入 `DONE`。
-- 本地 `python3` 强制使用 kaggle conda 环境，可能包含官方任务镜像没有的包（如 `ifcopenshell`）。任务说明与本地包探测冲突时，以干净任务镜像复核为准。
+要求 Python 3.12+，并安装 `astraea-agent` 的依赖：
+
+```bash
+cd astraea-harness-ui
+python3 server.py --host 0.0.0.0 --port 8765
+```
+
+也可以使用启动脚本；如需指定解释器：
+
+```bash
+ASTRAEA_UI_PYTHON=/path/to/python ./run.sh
+```
+
+浏览器打开 `http://localhost:8765`。API Key 只驻内存，不写入浏览器本地存储或运行产物。
+
+## 架构
+
+```mermaid
+flowchart TB
+    Browser["Browser UI<br/>configuration, timeline, artifacts"] -->|"HTTP / SSE"| Server["astraea-harness-ui Server"]
+
+    Server --> Runner["astraea-agent AgentRunner"]
+    Server --> Transport["LocalSandboxTransport<br/>virtual roots and subprocesses"]
+    Transport --> Sandbox["Per-run Sandbox<br/>runs/run_id/sandbox"]
+    Runner --> Transport
+
+    Runner --> Observer["Observer / Audit"]
+    Observer --> Audit["Full JSONL Audit<br/>size-based rotation"]
+    Audit -->|"tail events"| Server
+
+    Runner -->|"run finished"| Export["Official Artifact Exporter<br/>baseline diff and manifest"]
+    Export --> Eval["ple/eval/run.py --artifacts"]
+    Eval --> Harbor["Harbor"]
+    Harbor --> Verifier["Isolated Verifier Container<br/>original task grader"]
+    Verifier --> Results["Official results.json"]
+    Results --> Server
+    Server -->|"grader_status / score / reward"| Browser
+```
+
+## 主要功能
+
+- 三栏 AI IDE 工作台：运行配置、模型/工具时间线、事件检查器与 Raw JSON。
+- 全局与 Requirements / Plan / Execute / Verify / Repair 五阶段独立推理强度。
+- Auto / Force Strict / Off 结构化输出模式，以及 provider 不支持时的受控降级。
+- 本地目录沙箱：复制任务输入，不硬链接源文件；过滤敏感环境变量并拦截路径逃逸。
+- 流式生成状态与真实工具执行状态分开显示；顶部工具统计只计已执行调用。
+- Agent 完成后自动或手动进入官方评分阶段，回传归一化 `score`、原始 `reward`、grader 类型和日志路径。
+- grader 失败不会改变 Agent 的完成状态或交付物。
+
+## 官方评分
+
+启用后会依次执行：
+
+1. 按任务 `task.toml` 的声明交付物建立 baseline；
+2. 导出新建、修改或删除的交付物；
+3. 生成 `final_message.md`、`deleted.txt`、`manifest.json` 等官方 artifacts；
+4. 调用 `ple/eval/run.py --artifacts`；
+5. 由 Harbor 在独立容器运行原版 verifier。
+
+本机需要可用的 `uv`、Harbor 和 Docker daemon；`rubric` / `checks-judge` 还需要 judge 配置。结果保存在：
+
+```text
+runs/<run_id>/official-grade.json
+runs/<run_id>/grading/official/results.json
+runs/<run_id>/grading/official/grader.log
+runs/<run_id>/grading/entry/artifacts/
+```
+
+本地沙箱不会启动任务 MCP 服务或复制私有 `/app/tools`。依赖这些服务的任务会保留 fidelity warning；分数是官方 verifier 对已导出 artifacts 的真实评分，但不等于完整 Docker 环境的端到端复现。
+
+## 安全边界
+
+- 本地沙箱仍以宿主用户权限运行 shell，**不是安全隔离边界**，只用于可信任务。
+- `runs/`、`.env*`、虚拟环境、日志、数据库和缓存均已加入 `.gitignore`。
+- 不要提交 API Key、Token、`local.env`、审计日志、grader 产物或任务答案。
+
+## 测试
+
+```bash
+python3 -m pytest tests -q
+python3 -m ruff check .
+```
+
+## License
+
+本项目使用 [Apache License 2.0](LICENSE)。
