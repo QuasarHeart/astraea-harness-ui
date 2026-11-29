@@ -38,25 +38,27 @@ ASTRAEA_UI_PYTHON=/path/to/python ./run.sh
 ## 架构
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "12px"}, "flowchart": {"htmlLabels": true, "nodeSpacing": 16, "rankSpacing": 26, "curve": "basis"}}}%%
 flowchart TB
-    Browser["Browser UI<br/>configuration, timeline, artifacts"] -->|"HTTP / SSE"| Server["astraea-harness-ui Server"]
-
-    Server --> Runner["astraea-agent AgentRunner"]
-    Server --> Transport["LocalSandboxTransport<br/>virtual roots and subprocesses"]
-    Transport --> Sandbox["Per-run Sandbox<br/>runs/run_id/sandbox"]
-    Runner --> Transport
+    Browser["Browser UI"] -->|"HTTP / SSE"| Server["harness-ui Server"]
+    Server --> Runner["AgentRunner"]
+    Server --> Local["LocalSandboxTransport<br/>debug only"]
+    Local --> Sandbox["Host Sandbox"]
+    Runner --> Local
 
     Runner --> Observer["Observer / Audit"]
-    Observer --> Audit["Full JSONL Audit<br/>size-based rotation"]
-    Audit -->|"tail events"| Server
+    Observer --> Audit["JSONL Audit"]
+    Audit -.-> Server
 
-    Runner -->|"run finished"| Export["Official Artifact Exporter<br/>baseline diff and manifest"]
-    Export --> Eval["ple/eval/run.py --artifacts"]
-    Eval --> Harbor["Harbor"]
-    Harbor --> Verifier["Isolated Verifier Container<br/>original task grader"]
-    Verifier --> Results["Official results.json"]
-    Results --> Server
-    Server -->|"grader_status / score / reward"| Browser
+    Server --> Export["Artifact Exporter"]
+    Export --> Replay["eval --artifacts"]
+    Replay --> Harbor["Harbor Verifier"]
+    Harbor --> Results["results.json"]
+    Results -.-> Server
+
+    Eval["Official eval/run.py"] --> Serve["Harness Container"]
+    Serve -->|"PLE protocol"| Task["Official Task Container"]
+    Task --> Verifier["Verifier Container"]
 ```
 
 ## 主要功能
@@ -65,6 +67,7 @@ flowchart TB
 - 全局与 Requirements / Plan / Execute / Verify / Repair 五阶段独立推理强度。
 - Auto / Force Strict / Off 结构化输出模式，以及 provider 不支持时的受控降级。
 - 本地目录沙箱：复制任务输入，不硬链接源文件；过滤敏感环境变量并拦截路径逃逸，文件读取与 Agent 统一使用 PLE 协议 10 MB 上限。
+- **已知调试边界**：`LocalSandboxTransport` 只映射文件 API 和 shell 命令字符串；`run_python` 脚本仍在宿主执行，虚拟路径与 cwd 不等同于官方容器。
 - 流式生成状态与真实工具执行状态分开显示；顶部工具统计只计已执行调用。
 - Agent 完成后自动或手动进入官方评分阶段，回传归一化 `score`、原始 `reward`、grader 类型和日志路径。
 - grader 失败不会改变 Agent 的完成状态或交付物。
@@ -92,9 +95,24 @@ runs/<run_id>/grading/entry/artifacts/
 
 本地沙箱不会启动任务 MCP 服务或复制私有 `/app/tools`。依赖这些服务的任务会保留 fidelity warning；分数是官方 verifier 对已导出 artifacts 的真实评分，但不等于完整 Docker 环境的端到端复现。
 
+## 官方 Docker 本地测试
+
+需要验证容器路径、cwd、任务依赖或 MCP 时，不要使用 UI 的本地 transport，改为在 `ple/` 下运行官方评测：
+
+```bash
+uv run python eval/run.py ../astraea-agent \
+  --env-file ../local.env \
+  --tasks-dir ../ple-dev-tasks/tasks \
+  --tasks data-center-site-model \
+  --trials 1 --attempts 1 --no-export
+```
+
+任务镜像按 `environment/` 内容 hash 缓存；每次 run 新建容器，结束后删除容器。`submission.yaml.install` 可在 harness 镜像构建时联网装库，task 容器运行时只能使用镜像预装或离线 vendor 的依赖。
+
 ## 安全边界
 
 - 本地沙箱仍以宿主用户权限运行 shell，**不是安全隔离边界**，只用于可信任务。
+- 需要真实隔离时使用官方 PLE task 容器；harness-ui 当前尚未提供 Docker transport。
 - `runs/`、`.env*`、虚拟环境、日志、数据库和缓存均已加入 `.gitignore`。
 - 不要提交 API Key、Token、`local.env`、审计日志、grader 产物或任务答案。
 
