@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 MAX_OUTPUT = 16 * 1024 * 1024
+MAX_READ_BYTES = 10 * 1024 * 1024
 
 # Virtual container roots -> host directory names inside the sandbox.
 ROOTS = ("/app", "/filesystem", "/workspace", "/.apps_data", "/tmp", "/logs")
@@ -79,13 +80,14 @@ class LocalSandboxTransport:
             return {"ok": False, "error": f"No such file: {path}"}
         except (ValueError, OSError) as exc:
             return {"ok": False, "error": str(exc)}
-        truncated = len(data) > 4 * 1024 * 1024
+        size = len(data)
+        truncated = size > MAX_READ_BYTES
         if truncated:
-            data = data[: 4 * 1024 * 1024]
+            data = data[:MAX_READ_BYTES]
         return {
             "ok": True,
             "content_b64": base64.b64encode(data).decode("ascii"),
-            "size": len(data),
+            "size": size,
             "truncated": truncated,
         }
 
