@@ -120,6 +120,9 @@ def test_path_mapping_rejects_escape_and_outside_roots(tmp_path: Path) -> None:
         og._virtual_host_path(tmp_path, "/app/../../etc/passwd")
     transport = LocalSandboxTransport(tmp_path)
     assert transport.host_path("/logs/agent/run.log") == tmp_path / "logs" / "agent" / "run.log"
+    assert og._virtual_host_path(tmp_path, "/filesystem/report.txt") == (
+        tmp_path / "app" / "files" / "report.txt"
+    )
     with pytest.raises(ValueError, match="outside sandbox roots"):
         transport.host_path("/etc/passwd")
 
@@ -374,7 +377,8 @@ def test_agent_subprocess_environment_excludes_grader_credentials(tmp_path: Path
         stdout = b"ok"
         stderr = b""
 
-    def fake_run(command, *, capture_output, timeout, env, check):
+    def fake_run(command, *, capture_output, timeout, env, check, cwd=None):
+        assert cwd == str(tmp_path)
         captured.update(env)
         return Result()
 

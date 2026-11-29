@@ -66,8 +66,8 @@ flowchart TB
 - 三栏 AI IDE 工作台：运行配置、模型/工具时间线、事件检查器与 Raw JSON。
 - 全局与 Requirements / Plan / Execute / Verify / Repair 五阶段独立推理强度。
 - Auto / Force Strict / Off 结构化输出模式，以及 provider 不支持时的受控降级。
-- 本地目录沙箱：复制任务输入，不硬链接源文件；过滤敏感环境变量并拦截路径逃逸，文件读取与 Agent 统一使用 PLE 协议 10 MB 上限。
-- **已知调试边界**：`LocalSandboxTransport` 只映射文件 API 和 shell 命令字符串；`run_python` 脚本仍在宿主执行，虚拟路径与 cwd 不等同于官方容器。
+- 本地目录沙箱：复制任务输入，不硬链接源文件；`/app/files`、`/filesystem`、`/workspace` 共享同一份 canonical world，文件读取与 Agent 统一使用 PLE 协议 10 MB 上限。
+- Exec 默认工作目录为 `/app`；shell 命令和 `python3 script.py` 源码中的虚拟绝对路径会翻译到沙箱，输出中的宿主路径会还原为虚拟路径。该模式仍以宿主权限运行，不是安全隔离边界。
 - 流式生成状态与真实工具执行状态分开显示；顶部工具统计只计已执行调用。
 - Agent 完成后自动或手动进入官方评分阶段，回传归一化 `score`、原始 `reward`、grader 类型和日志路径。
 - grader 失败不会改变 Agent 的完成状态或交付物。
@@ -97,7 +97,7 @@ runs/<run_id>/grading/entry/artifacts/
 
 ## 官方 Docker 本地测试
 
-需要验证容器路径、cwd、任务依赖或 MCP 时，不要使用 UI 的本地 transport，改为在 `ple/` 下运行官方评测：
+需要验证完整容器路径、cwd、任务依赖或 MCP 时，仍以官方 `ple/` 评测为准：
 
 ```bash
 uv run python eval/run.py ../astraea-agent \

@@ -82,31 +82,24 @@ def stage_sandbox(task_id: str, run_dir: Path) -> Path:
     sandbox = run_dir / "sandbox"
     sandbox.mkdir(parents=True, exist_ok=True)
     world = TASKS_DIR / task_id / "environment" / "filesystem"
+    app_files = sandbox / "app" / "files"
     if world.exists():
-        _copy_tree(world, sandbox / "filesystem")
-        _copy_tree(world, sandbox / "app_files")
+        _copy_tree(world, app_files)
     else:
-        (sandbox / "filesystem").mkdir(exist_ok=True)
-        (sandbox / "app_files").mkdir(exist_ok=True)
-    (sandbox / "app").mkdir(exist_ok=True)
+        app_files.mkdir(parents=True, exist_ok=True)
     (sandbox / "app" / "output").mkdir(exist_ok=True)
     (sandbox / "app" / "tools" / ".apps_data").mkdir(parents=True, exist_ok=True)
     (sandbox / ".apps_data").mkdir(exist_ok=True)
     (sandbox / "tmp").mkdir(exist_ok=True)
     (sandbox / "logs" / "agent").mkdir(parents=True, exist_ok=True)
     (sandbox / "logs" / "verifier").mkdir(parents=True, exist_ok=True)
-    # /app/files is a real directory (like Docker COPY), so survey/find
-    # descends into it.
-    try:
-        _os.rename(sandbox / "app_files", sandbox / "app" / "files")
-    except OSError:
-        # fallback: symlink if rename fails (cross-device etc.)
-        app_files = sandbox / "app" / "files"
-        if not app_files.exists() and not app_files.is_symlink():
-            app_files.symlink_to("../filesystem", target_is_directory=True)
-    workspace = sandbox / "workspace"
-    if not workspace.exists() and not workspace.is_symlink():
-        workspace.symlink_to("filesystem", target_is_directory=True)
+    # Keep one canonical world tree.  These host-side compatibility links are
+    # not used by transport or grading, which map all three virtual aliases to
+    # app/files directly.
+    for alias in ("filesystem", "workspace"):
+        link = sandbox / alias
+        if not link.exists() and not link.is_symlink():
+            link.symlink_to("app/files", target_is_directory=True)
     return sandbox
 
 

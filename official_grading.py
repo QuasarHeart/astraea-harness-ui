@@ -141,18 +141,10 @@ def load_task_spec(task_id: str) -> TaskSpec:
 
 
 def _virtual_host_path(sandbox: Path, virtual: str) -> Path:
-    """Maps a virtual absolute path without following links during listing."""
-    if not virtual.startswith("/") or "\x00" in virtual:
-        raise ValueError(f"invalid container path: {virtual!r}")
-    parts = Path(virtual.lstrip("/")).parts
-    if any(part in ("", ".", "..") for part in parts):
-        raise ValueError(f"unsafe container path: {virtual!r}")
-    host = sandbox.joinpath(*parts)
-    root = Path(os.path.abspath(sandbox))
-    candidate = Path(os.path.abspath(host))
-    if candidate != root and root not in candidate.parents:
-        raise ValueError(f"path escapes sandbox: {virtual!r}")
-    return host
+    """Maps a virtual absolute path using the local transport's canonical layout."""
+    from local_transport import sandbox_host_path
+
+    return sandbox_host_path(sandbox, virtual)
 
 
 def _listing_entry(path: Path) -> list[Any]:

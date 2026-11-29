@@ -8,15 +8,57 @@ import asyncio
 import base64
 import os
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 MAX_OUTPUT = 16 * 1024 * 1024
 MAX_READ_BYTES = 10 * 1024 * 1024
 
-# Virtual container roots -> host directory names inside the sandbox.
-ROOTS = ("/app", "/filesystem", "/workspace", "/.apps_data", "/tmp", "/logs")
+# Virtual container roots -> host directories inside the sandbox.  The three
+# world-facing aliases intentionally share one canonical tree so writes through
+# /app/files, /filesystem, and /workspace cannot diverge.
+ROOTS = ("/app/files", "/app", "/filesystem", "/workspace", "/.apps_data", "/tmp", "/logs")
+_ROOT_TARGETS = {
+    "/app/files": "app/files",
+    "/app": "app",
+    "/filesystem": "app/files",
+    "/workspace": "app/files",
+    "/.apps_data": ".apps_data",
+    "/tmp": "tmp",
+    "/logs": "logs",
+}
+_CANONICAL_ROOTS = (
+    ("/app/files", "app/files"),
+    ("/app", "app"),
+    ("/.apps_data", ".apps_data"),
+    ("/tmp", "tmp"),
+    ("/logs", "logs"),
+)
+
+
+def sandbox_host_path(sandbox: Path, virtual: str) -> Path:
+    """Map a virtual absolute path without following links during export."""
+    if not virtual.startswith("/") or "\x00" in virtual:
+        raise ValueError(f"unsafe container path: {virtual!r}")
+    if ".." in virtual.split("/"):
+        raise ValueError(f"unsafe container path: {virtual!r}")
+    best = None
+    for root in ROOTS:
+        if (virtual == root or virtual.startswith(root + "/")) and (
+            best is None or len(root) > len(best)
+        ):
+            best = root
+    if best is None:
+        raise ValueError(f"path outside sandbox roots: {virtual}")
+    sandbox_root = Path(sandbox).resolve()
+    remainder = virtual[len(best) :].lstrip("/")
+    candidate = sandbox_root / _ROOT_TARGETS[best] / remainder
+    if not candidate.resolve().is_relative_to(sandbox_root):
+        raise ValueError(f"path escapes sandbox: {virtual}")
+    return candidate
 
 
 class LocalSandboxTransport:
@@ -30,30 +72,63 @@ class LocalSandboxTransport:
         self.requests: list[dict] = []
 
     def host_path(self, virtual: str) -> Path:
-        if not virtual.startswith("/"):
-            raise ValueError(f"relative path not supported: {virtual}")
-        best = None
-        for root in ROOTS:
-            if (virtual == root or virtual.startswith(root + "/")) and (
-                best is None or len(root) > len(best)
-            ):
-                best = root
-        if best is None:
-            raise ValueError(f"path outside sandbox roots: {virtual}")
-        sandbox_root = self.sandbox.resolve()
-        candidate = (sandbox_root / best.lstrip("/") / virtual[len(best):].lstrip("/")).resolve()
-        if not candidate.is_relative_to(sandbox_root):
-            raise ValueError(f"path escapes sandbox: {virtual}")
-        return candidate
+        return sandbox_host_path(self.sandbox, virtual)
 
-    _ROOT_RE = re.compile(r"(/.apps_data|/filesystem|/workspace|/app|/tmp|/logs)(?=/|$|[^A-Za-z0-9_/.])")
+    _ROOT_RE = re.compile(
+        r"(?<![A-Za-z0-9_:/])(/.apps_data|/app/files|/filesystem|/workspace|/app|/tmp|/logs)"
+        r"(?=/|$|[^A-Za-z0-9_/.])"
+    )
 
     def _translate_command(self, command: str) -> str:
         # Single pass so inserted host paths are never re-scanned.
         def repl(match: re.Match) -> str:
             root = match.group(1)
-            return str(self.sandbox / root.lstrip("/"))
+            return str(self.sandbox / _ROOT_TARGETS[root])
+
         return self._ROOT_RE.sub(repl, command)
+
+    @staticmethod
+    def _python_script_path(command: str) -> str | None:
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            return None
+        if len(tokens) < 2 or Path(tokens[0]).name not in {"python", "python3"}:
+            return None
+        script = tokens[1]
+        return script if script.endswith(".py") else None
+
+    def _prepare_python_script(
+        self, command: str, translated: str
+    ) -> tuple[str, Path | None]:
+        script = self._python_script_path(command)
+        if script is None:
+            return translated, None
+        try:
+            source = (
+                self.host_path(script)
+                if script.startswith("/")
+                else self.host_path("/app") / script
+            )
+        except ValueError:
+            return translated, None
+        if not source.is_file():
+            return translated, None
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            suffix=".py",
+            prefix=".astraea-",
+            dir=source.parent,
+            delete=False,
+        ) as handle:
+            handle.write(self._translate_command(source.read_text(encoding="utf-8")))
+            temporary = Path(handle.name)
+        if script.startswith("/"):
+            translated = translated.replace(str(source), str(temporary), 1)
+        else:
+            translated = translated.replace(script, shlex.quote(str(temporary)), 1)
+        return translated, temporary
 
     async def request(self, payload: dict, timeout_sec: float | None = None) -> dict:
         if self.cancelled.is_set():
@@ -103,12 +178,12 @@ class LocalSandboxTransport:
             return {"ok": False, "error": str(exc)}
 
     def _back(self, out: str) -> str:
-        # Map host paths in command output back to virtual container paths,
-        # so the model never sees (or acts on) sandbox host paths.
-        for root, name in (("/app", "app"), ("/filesystem", "filesystem"),
-                           ("/workspace", "workspace"), ("/.apps_data", ".apps_data"),
-                           ("/tmp", "tmp"), ("/logs", "logs")):
-            host = str(self.sandbox / name)
+        # Map host paths in command output back to canonical virtual container
+        # paths, so the model never sees sandbox host paths.
+        mappings = [
+            (str(self.sandbox / name), root) for root, name in _CANONICAL_ROOTS
+        ]
+        for host, root in sorted(mappings, key=lambda item: len(item[0]), reverse=True):
             out = out.replace(host + "/", root + "/")
             out = out.replace(host, root)
         return out
@@ -122,11 +197,17 @@ class LocalSandboxTransport:
 
     async def _exec(self, command: str, timeout: float) -> dict:
         translated = self._translate_command(command)
+        translated, temporary_script = self._prepare_python_script(command, translated)
         loop = asyncio.get_running_loop()
+        cwd = self.host_path("/app")
+        if not cwd.is_dir():
+            cwd = self.sandbox
+
         def run() -> dict:
             try:
                 proc = subprocess.run(
                     ["bash", "-c", translated],
+                    cwd=str(cwd),
                     capture_output=True,
                     check=False,
                     timeout=timeout,
@@ -159,13 +240,19 @@ class LocalSandboxTransport:
                     "timed_out": False,
                 }
             except subprocess.TimeoutExpired as exc:
+                output = (exc.output or b"").decode("utf-8", errors="replace") if exc.output else ""
                 return {
                     "exit_code": None,
-                    "output": (exc.output or b"").decode("utf-8", errors="replace") if exc.output else "",
+                    "output": self._back(output),
                     "truncated": False,
                     "timed_out": True,
                 }
-        return await loop.run_in_executor(None, run)
+
+        try:
+            return await loop.run_in_executor(None, run)
+        finally:
+            if temporary_script is not None:
+                temporary_script.unlink(missing_ok=True)
 
     async def usage(self, model: str, input_tokens: int, output_tokens: int, cache_read_tokens: int = 0) -> None:
         pass
