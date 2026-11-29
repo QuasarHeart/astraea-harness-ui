@@ -88,6 +88,8 @@ runs/<run_id>/grading/official/grader.log
 runs/<run_id>/grading/entry/artifacts/
 ```
 
+为避免 `runs/` 的 `.gitignore` 触发官方 artifact review 拒绝，导出和 replay 使用系统临时目录中独立、私有的 Git 工作树外 entry；评分结束后将完整 entry 与官方输出镜像回上述 `runs/<run_id>/grading/` 路径，并清理临时目录。
+
 本地沙箱不会启动任务 MCP 服务或复制私有 `/app/tools`。依赖这些服务的任务会保留 fidelity warning；分数是官方 verifier 对已导出 artifacts 的真实评分，但不等于完整 Docker 环境的端到端复现。
 
 ## 安全边界

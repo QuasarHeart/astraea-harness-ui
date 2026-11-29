@@ -4,7 +4,9 @@ import asyncio
 import json
 import os
 import queue
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -73,6 +75,44 @@ def test_missing_baseline_exports_current_declared_files(tmp_path: Path) -> None
     exported = og.export_artifacts(run_dir, spec.id, "", "error")
     assert exported.changed_files == ["app/files/only.txt"]
     assert any("baseline" in warning.lower() for warning in exported.warnings)
+
+
+def test_export_from_ignored_runs_reviews_repository_independent_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = _directory_task()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _write(repo / ".gitignore", "runs/\n")
+    run_dir = repo / "runs" / "ignored-run"
+    world = run_dir / "sandbox" / "app" / "files"
+    _write(world / "model.ifc", "complete model")
+
+    exported = og.export_artifacts(run_dir, spec.id, "done", "completed")
+    try:
+        staging = exported.staging_dir
+        assert staging is not None
+        assert not staging.is_relative_to(repo)
+        assert exported.entry == run_dir / "grading/entry"
+        assert (exported.artifacts / spec.id / "files/app/files/model.ifc").read_text() == (
+            "complete model"
+        )
+        assert any(spec.id in line and "ok" in line.lower() for line in exported.review_lines)
+
+        artifacts, _, _ = og._ple_modules()
+        replay_review = artifacts.review_directory(
+            staging / "entry", artifacts.load_dev_set(og.DEV_SET_FILE)
+        )
+        assert replay_review.accepted
+
+        monkeypatch.setattr(og.shutil, "which", lambda name: f"/tools/{name}")
+        command = og.build_official_command(exported)
+        assert str(staging / "entry") in command
+        assert str(staging / "official") in command
+        assert str(exported.entry) not in command
+    finally:
+        exported.cleanup_staging()
 
 
 def test_path_mapping_rejects_escape_and_outside_roots(tmp_path: Path) -> None:
@@ -213,6 +253,7 @@ def test_grade_run_failure_is_isolated_and_persisted(tmp_path: Path, monkeypatch
 
 def test_grade_run_official_success_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     spec = og.load_task_spec("data-center-site-model")
+    staging = tempfile.TemporaryDirectory(prefix="grade-success-", dir=tmp_path)
     exported = og.ExportResult(
         task=spec,
         entry=tmp_path / "grading/entry",
@@ -224,6 +265,7 @@ def test_grade_run_official_success_path(tmp_path: Path, monkeypatch: pytest.Mon
         collect_hooks=[],
         review_lines=["data-center-site-model: ok"],
         warnings=[],
+        _staging=staging,
     )
     events: list[tuple[str, dict]] = []
     monkeypatch.setattr(og, "export_artifacts", lambda *args, **kwargs: exported)
@@ -276,6 +318,9 @@ def test_grade_run_official_success_path(tmp_path: Path, monkeypatch: pytest.Mon
         "grader.completed",
     ]
     assert json.loads((tmp_path / og.SUMMARY_FILE).read_text())["score"] == 0.42
+    assert json.loads((tmp_path / "grading/official/results.json").read_text())["score"] == 0.42
+    assert (tmp_path / "grading/official/grader.log").read_text() == "official verifier log\n"
+    assert not Path(staging.name).exists()
 
 
 def test_server_grading_state_preserves_agent_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

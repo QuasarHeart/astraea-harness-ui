@@ -19,13 +19,14 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parent
 WORKSPACE = ROOT.parent
@@ -71,6 +72,28 @@ class ExportResult:
     collect_hooks: list[dict[str, Any]]
     review_lines: list[str]
     warnings: list[str]
+    _staging: tempfile.TemporaryDirectory[str] | None = dataclasses.field(
+        default=None, repr=False
+    )
+
+    @property
+    def staging_dir(self) -> Path | None:
+        return Path(self._staging.name) if self._staging is not None else None
+
+    @property
+    def evaluator_entry(self) -> Path:
+        staging = self.staging_dir
+        return staging / "entry" if staging is not None else self.entry
+
+    @property
+    def evaluator_out(self) -> Path:
+        staging = self.staging_dir
+        return staging / "official" if staging is not None else self.official_out
+
+    def cleanup_staging(self) -> None:
+        if self._staging is not None:
+            self._staging.cleanup()
+            self._staging = None
 
 
 def _ple_modules() -> tuple[Any, Any, Any]:
@@ -293,6 +316,55 @@ def _write_text(path: Path, text: str) -> None:
         handle.write(text)
 
 
+def _has_git_ancestor(path: Path) -> bool:
+    return any((parent / ".git").exists() for parent in (path, *path.parents))
+
+
+def _new_staging() -> tempfile.TemporaryDirectory[str]:
+    """Creates a private grading workspace outside every Git work tree."""
+    seen: set[Path] = set()
+    for raw_base in (tempfile.gettempdir(), "/tmp"):
+        base = Path(raw_base)
+        if not base.is_dir():
+            continue
+        resolved = base.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        staging = tempfile.TemporaryDirectory(prefix="astraea-grade-", dir=resolved)
+        if not _has_git_ancestor(Path(staging.name).resolve()):
+            return staging
+        staging.cleanup()
+    raise GradingError("no temporary directory outside a Git work tree is available")
+
+
+def _replace_tree(source: Path, target: Path) -> None:
+    if not source.is_dir():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pending = target.parent / f".{target.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        shutil.copytree(source, pending)
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.exists():
+            shutil.rmtree(target)
+        os.replace(pending, target)
+    finally:
+        if pending.is_symlink() or pending.is_file():
+            pending.unlink(missing_ok=True)
+        elif pending.exists():
+            shutil.rmtree(pending)
+
+
+def _sync_grading_outputs(exported: ExportResult) -> None:
+    staging = exported.staging_dir
+    if staging is None:
+        return
+    _replace_tree(staging / "entry", exported.entry)
+    _replace_tree(staging / "official", exported.official_out)
+
+
 def export_artifacts(
     run_dir: Path,
     task_id: str,
@@ -309,11 +381,14 @@ def export_artifacts(
     grading_dir = run_dir / GRADING_DIRNAME
     if grading_dir.exists():
         shutil.rmtree(grading_dir)
-    entry = grading_dir / "entry"
-    artifact_root = entry / "artifacts"
-    task_root = artifact_root / task_id
+    staging = _new_staging()
+    staging_entry = Path(staging.name) / "entry"
+    staged_artifact_root = staging_entry / "artifacts"
+    task_root = staged_artifact_root / task_id
     files_root = task_root / "files"
     files_root.mkdir(parents=True)
+    entry = grading_dir / "entry"
+    artifact_root = entry / "artifacts"
     official_out = grading_dir / "official"
 
     warnings = [
@@ -381,10 +456,10 @@ def export_artifacts(
     _write_text(task_root / artifacts.FINAL_MESSAGE, message)
     if deleted_text:
         _write_text(task_root / artifacts.DELETED, deleted_text)
-    _write_text(artifact_root / artifacts.ATTRIBUTES, artifacts.ATTRIBUTES_TEXT)
-    _write_text(artifact_root / artifacts.IGNORE, artifacts.IGNORE_TEXT)
+    _write_text(staged_artifact_root / artifacts.ATTRIBUTES, artifacts.ATTRIBUTES_TEXT)
+    _write_text(staged_artifact_root / artifacts.IGNORE, artifacts.IGNORE_TEXT)
     _write_text(
-        entry / "submission.yaml",
+        staging_entry / "submission.yaml",
         "name: astraea-local-grade\n"
         "model_api: openai-compatible/local-placeholder\n"
         "model_base_url: https://example.invalid/v1\n"
@@ -419,10 +494,13 @@ def export_artifacts(
             }
         },
     }
-    export.write_manifest(artifact_root, manifest)
+    export.write_manifest(staged_artifact_root, manifest)
 
+    # Keep a UI-visible copy, but review only the repository-independent staging
+    # tree: runs/ is intentionally ignored by the harness repository.
+    _replace_tree(staging_entry, entry)
     dev = artifacts.load_dev_set(DEV_SET_FILE)
-    review = artifacts.review_directory(entry, dev, harness=False)
+    review = artifacts.review_directory(staging_entry, dev, harness=False)
     review_lines = review.lines()
     if review.unreadable or not review.accepted:
         raise GradingError("official artifact review refused the export:\n" + "\n".join(review_lines))
@@ -445,6 +523,7 @@ def export_artifacts(
         collect_hooks=hooks,
         review_lines=review_lines,
         warnings=warnings,
+        _staging=staging,
     )
 
 
@@ -487,13 +566,13 @@ def build_official_command(exported: ExportResult) -> list[str]:
         "python",
         str(PLE_ROOT / "eval" / "run.py"),
         "--artifacts",
-        str(exported.entry),
+        str(exported.evaluator_entry),
         "--tasks",
         exported.task.id,
         "--tasks-dir",
         str(TASKS_DIR),
         "--out",
-        str(exported.official_out),
+        str(exported.evaluator_out),
         "--trials",
         "1",
         "--attempts",
@@ -635,6 +714,7 @@ def grade_run(
         "error": "",
     }
     _emit(emit, "grader.started", {"task_id": task_id})
+    exported: ExportResult | None = None
     try:
         exported = export_artifacts(run_dir, task_id, final_message, agent_status)
         summary.update(
@@ -672,11 +752,11 @@ def grade_run(
         returncode = _run_official(
             command,
             env,
-            exported.official_out / "grader.log",
+            exported.evaluator_out / "grader.log",
             int(cfg.get("grade_timeout_sec", 3600)),
         )
         summary["returncode"] = returncode
-        parsed = parse_official_results(exported.official_out / "results.json", task_id)
+        parsed = parse_official_results(exported.evaluator_out / "results.json", task_id)
         summary.update(parsed)
         summary["status"] = "completed"
         summary["grader_status"] = "completed"
@@ -708,7 +788,11 @@ def grade_run(
         summary["reward"] = None
         summary["measured"] = False
         summary["error"] = f"{type(exc).__name__}: {exc}"[:4000]
-        log_path = run_dir / str(summary.get("log_path") or "")
+        log_path = (
+            exported.evaluator_out / "grader.log"
+            if exported is not None
+            else run_dir / str(summary.get("log_path") or "")
+        )
         if log_path.is_file():
             summary["log_tail"] = _log_tail(log_path)[-4000:]
         _emit(
@@ -717,6 +801,15 @@ def grade_run(
             {"task_id": task_id, "error": summary["error"], "log_path": summary.get("log_path")},
         )
     finally:
+        if exported is not None:
+            try:
+                _sync_grading_outputs(exported)
+            except OSError as exc:
+                summary.setdefault("warnings", []).append(
+                    f"could not mirror grading outputs into the run directory: {exc}"
+                )
+            finally:
+                exported.cleanup_staging()
         summary["duration_sec"] = round(time.monotonic() - started, 3)
         path = run_dir / SUMMARY_FILE
         tmp = run_dir / f".{SUMMARY_FILE}.{uuid.uuid4().hex[:8]}.tmp"
