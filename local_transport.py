@@ -8,11 +8,12 @@ import asyncio
 import base64
 import os
 import re
-import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 MAX_OUTPUT = 16 * 1024 * 1024
 MAX_READ_BYTES = 10 * 1024 * 1024
@@ -61,6 +62,166 @@ def sandbox_host_path(sandbox: Path, virtual: str) -> Path:
     return candidate
 
 
+_ROOT_RE = re.compile(
+    r"(?<![A-Za-z0-9_:/])(/.apps_data|/app/files|/filesystem|/workspace|/app|/tmp|/logs)"
+    r"(?=/|$|[^A-Za-z0-9_/.])"
+)
+
+
+def translate_virtual_paths(text: str, sandbox: Path) -> str:
+    """Translate virtual container roots in arbitrary text to host paths."""
+    root = Path(sandbox).resolve()
+    root_text = str(root)
+
+    def repl(match: re.Match) -> str:
+        return str(root / _ROOT_TARGETS[match.group(1)])
+
+    # Preserve already-translated host paths so command translation followed
+    # by Python shim translation cannot rewrite the sandbox root twice.
+    parts = re.split(
+        re.escape(root_text) + r"(?=/|$|[^A-Za-z0-9_.-])",
+        text,
+    )
+    for index in range(0, len(parts), 2):
+        parts[index] = _ROOT_RE.sub(repl, parts[index])
+    return root_text.join(parts)
+
+
+def _python_shim_bootstrap(shim: Path, temporary: Path | None = None) -> str:
+    lines = [
+        "import atexit as _astraea_atexit",
+        "import os as _astraea_os",
+        "import sys as _astraea_sys",
+        f"_astraea_sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})",
+        "from local_transport import install_python_import_hook as _astraea_install",
+        "_astraea_install()",
+    ]
+    if temporary is not None:
+        lines.append(f"_astraea_temp = {str(temporary)!r}")
+        lines.append(
+            "_astraea_atexit.register("
+            "lambda: _astraea_os.path.exists(_astraea_temp) "
+            "and _astraea_os.unlink(_astraea_temp))"
+        )
+    lines.append(f"_astraea_sys.executable = {str(shim)!r}")
+    return "\n".join(lines) + "\n"
+
+
+def install_python_import_hook() -> None:
+    """Translate Python source loaded from inside the local sandbox."""
+    sandbox_raw = os.environ.get("ASTRAEA_SANDBOX_ROOT")
+    shim_raw = os.environ.get("ASTRAEA_PYTHON_SHIM")
+    if not sandbox_raw:
+        return
+    if shim_raw:
+        sys.executable = shim_raw
+    if getattr(install_python_import_hook, "_installed", False):
+        return
+    from importlib.machinery import SourceFileLoader
+
+    original = SourceFileLoader.get_data
+    sandbox = Path(sandbox_raw).resolve()
+
+    def get_data(loader: Any, path: str) -> bytes:
+        data = original(loader, path)
+        if not str(path).endswith(".py"):
+            return data
+        try:
+            Path(path).resolve().relative_to(sandbox)
+        except ValueError:
+            return data
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return data
+        return translate_virtual_paths(text, sandbox).encode("utf-8")
+
+    SourceFileLoader.get_data = get_data
+    install_python_import_hook._installed = True
+
+
+def python_shim_main() -> int:
+    """Python executable shim used by every sandbox subprocess."""
+    real = os.environ.get("ASTRAEA_REAL_PYTHON") or sys.executable
+    shim = Path(os.environ.get("ASTRAEA_PYTHON_SHIM") or sys.argv[0]).resolve()
+    sandbox = Path(os.environ["ASTRAEA_SANDBOX_ROOT"]).resolve()
+    args = sys.argv[1:]
+    if not args:
+        os.execv(real, [real])
+
+    options: list[str] = []
+    index = 0
+    mode = "script"
+    target: str | None = None
+    rest: list[str] = []
+    value_options = {"-W", "-X", "--check-hash-based-pycs"}
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            options.append(arg)
+            index += 1
+            break
+        if arg == "-c":
+            mode = "code"
+            target = args[index + 1] if index + 1 < len(args) else ""
+            rest = args[index + 2 :]
+            break
+        if arg == "-m":
+            mode = "module"
+            target = args[index + 1] if index + 1 < len(args) else ""
+            rest = args[index + 2 :]
+            break
+        if arg.startswith("-"):
+            options.append(arg)
+            index += 1
+            if arg in value_options and index < len(args):
+                options.append(args[index])
+                index += 1
+            continue
+        break
+
+    if mode == "script":
+        if index >= len(args):
+            os.execv(real, [real, *options])
+        raw = args[index]
+        rest = args[index + 1 :]
+        script = Path(raw)
+        if script.is_absolute():
+            try:
+                script.resolve().relative_to(sandbox)
+            except ValueError:
+                try:
+                    script = sandbox_host_path(sandbox, raw)
+                except ValueError:
+                    pass
+        else:
+            script = Path.cwd() / script
+        if not script.is_file():
+            os.execv(real, [real, *options, raw, *rest])
+        translated = translate_virtual_paths(
+            script.read_text(encoding="utf-8"), sandbox
+        )
+        fd, temporary = tempfile.mkstemp(
+            prefix=".astraea-", suffix=".py", dir=script.parent
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(_python_shim_bootstrap(shim, Path(temporary)) + translated)
+        os.execv(real, [real, *options, temporary, *rest])
+
+    if mode == "code":
+        code = _python_shim_bootstrap(shim) + translate_virtual_paths(
+            target or "", sandbox
+        )
+        os.execv(real, [real, *options, "-c", code, *rest])
+
+    module_code = _python_shim_bootstrap(shim) + (
+        "import runpy as _astraea_runpy\n"
+        f"_astraea_sys.argv = [{(target or '')!r}, *{rest!r}]\n"
+        f"_astraea_runpy.run_module({(target or '')!r}, run_name='__main__', alter_sys=True)\n"
+    )
+    os.execv(real, [real, *options, "-c", module_code])
+
+
 class LocalSandboxTransport:
     """Implements the PLETransport surface against local files/subprocesses."""
 
@@ -74,61 +235,8 @@ class LocalSandboxTransport:
     def host_path(self, virtual: str) -> Path:
         return sandbox_host_path(self.sandbox, virtual)
 
-    _ROOT_RE = re.compile(
-        r"(?<![A-Za-z0-9_:/])(/.apps_data|/app/files|/filesystem|/workspace|/app|/tmp|/logs)"
-        r"(?=/|$|[^A-Za-z0-9_/.])"
-    )
-
     def _translate_command(self, command: str) -> str:
-        # Single pass so inserted host paths are never re-scanned.
-        def repl(match: re.Match) -> str:
-            root = match.group(1)
-            return str(self.sandbox / _ROOT_TARGETS[root])
-
-        return self._ROOT_RE.sub(repl, command)
-
-    @staticmethod
-    def _python_script_path(command: str) -> str | None:
-        try:
-            tokens = shlex.split(command)
-        except ValueError:
-            return None
-        if len(tokens) < 2 or Path(tokens[0]).name not in {"python", "python3"}:
-            return None
-        script = tokens[1]
-        return script if script.endswith(".py") else None
-
-    def _prepare_python_script(
-        self, command: str, translated: str
-    ) -> tuple[str, Path | None]:
-        script = self._python_script_path(command)
-        if script is None:
-            return translated, None
-        try:
-            source = (
-                self.host_path(script)
-                if script.startswith("/")
-                else self.host_path("/app") / script
-            )
-        except ValueError:
-            return translated, None
-        if not source.is_file():
-            return translated, None
-        with tempfile.NamedTemporaryFile(
-            "w",
-            encoding="utf-8",
-            suffix=".py",
-            prefix=".astraea-",
-            dir=source.parent,
-            delete=False,
-        ) as handle:
-            handle.write(self._translate_command(source.read_text(encoding="utf-8")))
-            temporary = Path(handle.name)
-        if script.startswith("/"):
-            translated = translated.replace(str(source), str(temporary), 1)
-        else:
-            translated = translated.replace(script, shlex.quote(str(temporary)), 1)
-        return translated, temporary
+        return translate_virtual_paths(command, self.sandbox)
 
     async def request(self, payload: dict, timeout_sec: float | None = None) -> dict:
         if self.cancelled.is_set():
@@ -184,8 +292,11 @@ class LocalSandboxTransport:
             (str(self.sandbox / name), root) for root, name in _CANONICAL_ROOTS
         ]
         for host, root in sorted(mappings, key=lambda item: len(item[0]), reverse=True):
-            out = out.replace(host + "/", root + "/")
-            out = out.replace(host, root)
+            out = re.sub(
+                re.escape(host) + r"(?=/|$|[^A-Za-z0-9_.-])",
+                root,
+                out,
+            )
         return out
 
     @staticmethod
@@ -195,13 +306,50 @@ class LocalSandboxTransport:
             marker in upper for marker in ("API_KEY", "TOKEN", "SECRET", "PASSWORD")
         )
 
+    def _write_python_shim(self, directory: Path) -> dict[str, str]:
+        real = Path(sys.executable).resolve()
+        shim = directory / "python3"
+        source = (
+            f"#!{real}\n"
+            "from local_transport import python_shim_main\n"
+            "raise SystemExit(python_shim_main())\n"
+        )
+        for name in ("python3", "python"):
+            target = directory / name
+            target.write_text(source, encoding="utf-8")
+            target.chmod(0o755)
+        (directory / "sitecustomize.py").write_text(
+            "from local_transport import install_python_import_hook\n"
+            "install_python_import_hook()\n",
+            encoding="utf-8",
+        )
+        return {
+            "ASTRAEA_SANDBOX_ROOT": str(self.sandbox.resolve()),
+            "ASTRAEA_PYTHON_SHIM": str(shim),
+            "ASTRAEA_REAL_PYTHON": str(real),
+            "PATH": os.pathsep.join(
+                [
+                    str(directory),
+                    str(real.parent),
+                    os.environ.get("PATH", ""),
+                ]
+            ),
+            "PYTHONPATH": os.pathsep.join(
+                [
+                    str(directory),
+                    str(Path(__file__).resolve().parent),
+                    os.environ.get("PYTHONPATH", ""),
+                ]
+            ),
+        }
+
     async def _exec(self, command: str, timeout: float) -> dict:
         translated = self._translate_command(command)
-        translated, temporary_script = self._prepare_python_script(command, translated)
         loop = asyncio.get_running_loop()
         cwd = self.host_path("/app")
         if not cwd.is_dir():
             cwd = self.sandbox
+        shim_dir = Path(tempfile.mkdtemp(prefix="astraea-python-"))
 
         def run() -> dict:
             try:
@@ -217,15 +365,8 @@ class LocalSandboxTransport:
                             for key, value in os.environ.items()
                             if not self._is_sensitive_env(key)
                         },
+                        **shim_env,
                         "PYTHONUNBUFFERED": "1",
-                        # Use the same Python environment as the UI server so
-                        # sandbox commands see its installed engineering stack.
-                        "PATH": os.pathsep.join(
-                            [
-                                str(Path(sys.executable).resolve().parent),
-                                os.environ.get("PATH", ""),
-                            ]
-                        ),
                     },
                 )
                 out = proc.stdout.decode("utf-8", errors="replace") + proc.stderr.decode(
@@ -249,10 +390,10 @@ class LocalSandboxTransport:
                 }
 
         try:
+            shim_env = self._write_python_shim(shim_dir)
             return await loop.run_in_executor(None, run)
         finally:
-            if temporary_script is not None:
-                temporary_script.unlink(missing_ok=True)
+            shutil.rmtree(shim_dir, ignore_errors=True)
 
     async def usage(self, model: str, input_tokens: int, output_tokens: int, cache_read_tokens: int = 0) -> None:
         pass

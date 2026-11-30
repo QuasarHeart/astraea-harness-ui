@@ -445,4 +445,6 @@ def test_agent_subprocess_environment_excludes_grader_credentials(tmp_path: Path
     assert result["exit_code"] == 0
     assert "OPENAI_API_KEY" not in captured
     assert "ASTRAEA_MODEL_NAME" not in captured
-    assert captured["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).resolve().parent)
+    path_parts = captured["PATH"].split(os.pathsep)
+    assert path_parts[1] == str(Path(sys.executable).resolve().parent)
+    assert captured["ASTRAEA_PYTHON_SHIM"] == str(Path(path_parts[0]) / "python3")
