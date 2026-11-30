@@ -67,7 +67,8 @@ flowchart TB
 - 全局与 Requirements / Plan / Execute / Verify / Repair 五阶段独立推理强度。
 - Auto / Force Strict / Off 结构化输出模式，以及 provider 不支持时的受控降级。
 - 本地目录沙箱：复制任务输入，不硬链接源文件；`/app/files`、`/filesystem`、`/workspace` 共享同一份 canonical world，文件读取与 Agent 统一使用 PLE 协议 10 MB 上限。
-- Exec 默认工作目录为 `/app`；shell 命令、Python 脚本源码、导入模块、`python -c` / `python -m` 以及通过 `sys.executable` 启动的嵌套子进程都会统一翻译虚拟绝对路径，复合命令和管道也受支持；输出中的宿主路径会还原为虚拟路径。该模式仍以宿主权限运行，不是安全隔离边界。
+- Exec 默认工作目录为 `/app`；shell 命令、Python 脚本源码、stdin/heredoc、导入模块、`python -c` / `python -m` 以及通过 `sys.executable` 启动的嵌套子进程都会统一翻译虚拟绝对路径，复合命令和管道也受支持；输出中的宿主路径会还原为虚拟路径。命令超时按进程组终止，文件工具拒绝逃逸 sandbox 的符号链接。该模式仍以宿主权限运行，不是安全隔离边界。
+- 每个 run 写入 `runs/<run_id>/run.json` 并发出 `run.metadata` 审计事件，记录 Agent/harness commit、Agent 版本、配置 SHA-256、Python 版本、模型与关键预算；不包含 API Key 或 Base URL。
 - 流式生成状态与真实工具执行状态分开显示；顶部工具统计只计已执行调用。
 - Agent 完成后自动或手动进入官方评分阶段，回传归一化 `score`、原始 `reward`、grader 类型和日志路径。
 - grader 失败不会改变 Agent 的完成状态或交付物。
@@ -87,6 +88,7 @@ flowchart TB
 本机需要可用的 `uv`、Harbor 和 Docker daemon；`rubric` / `checks-judge` 还需要 judge 配置。结果保存在：
 
 ```text
+runs/<run_id>/run.json
 runs/<run_id>/official-grade.json
 runs/<run_id>/grading/official/results.json
 runs/<run_id>/grading/official/grader.log
@@ -114,6 +116,7 @@ uv run python eval/run.py ../astraea-agent \
 ## 安全边界
 
 - 本地沙箱仍以宿主用户权限运行 shell，**不是安全隔离边界**，只用于可信任务。
+- 文件 API 会拒绝解析后逃逸 sandbox 的符号链接；命令超时会杀死整个进程组；模型 endpoint、API Key、Token 等敏感环境变量不会进入沙箱子进程。
 - 需要真实隔离时使用官方 PLE task 容器；harness-ui 当前尚未提供 Docker transport。
 - `runs/`、`.env*`、虚拟环境、日志、数据库和缓存均已加入 `.gitignore`。
 - 不要提交 API Key、Token、`local.env`、审计日志、grader 产物或任务答案。

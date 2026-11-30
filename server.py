@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import queue
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -30,6 +32,7 @@ STATIC = ROOT / "static" / "index.html"
 
 sys.path.insert(0, str(HARNESS_SRC))
 
+from astraea_agent import __version__ as agent_version
 from astraea_agent.agent.loop import AgentRunner
 from astraea_agent.config import (
     PHASE_REASONING_EFFORT_FIELDS,
@@ -44,6 +47,65 @@ from official_grading import GradingError, grade_run, write_deliverable_baseline
 
 RUNS: dict[str, dict] = {}
 LOCK = threading.Lock()
+
+
+def safe_task_id(value: str) -> bool:
+    return (
+        bool(value)
+        and value not in {".", ".."}
+        and "/" not in value
+        and "\\" not in value
+        and Path(value).name == value
+    )
+
+
+def git_commit(repo: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return result.stdout.strip() or "unknown"
+
+
+def file_sha256(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "unknown"
+
+
+def collect_run_metadata(cfg: dict, settings: object) -> dict:
+    """Collect non-secret provenance for the run and its audit log."""
+    agent_root = ROOT.parent / "astraea-agent"
+    return {
+        "schema_version": 1,
+        "started_at": time.time(),
+        "agent_version": agent_version,
+        "agent_commit": git_commit(agent_root),
+        "harness_commit": git_commit(ROOT),
+        "agent_config_sha256": file_sha256(agent_root / "config" / "default.toml"),
+        "python_version": sys.version.split()[0],
+        "model": cfg["model"],
+        "task_id": cfg["task_id"],
+        "reasoning_effort": cfg.get("reasoning_effort", ""),
+        "phase_reasoning_efforts": cfg.get("phase_reasoning_efforts", {}),
+        "structured_output_mode": cfg.get("structured_output_mode", "auto"),
+        "verify": bool(cfg.get("verify", True)),
+        "official_grade": bool(cfg.get("official_grade", True)),
+        "grade_timeout_sec": cfg.get("grade_timeout_sec", 3600),
+        "max_model_calls": getattr(settings, "max_model_calls", None),
+        "max_tool_calls": getattr(settings, "max_tool_calls", None),
+        "max_optimize_turns": getattr(settings, "max_optimize_turns", None),
+        "model_call_timeout_sec": getattr(settings, "model_call_timeout_sec", None),
+        "reasoning_time_cap_sec": getattr(settings, "reasoning_time_cap_sec", None),
+        "reasoning_char_cap": getattr(settings, "reasoning_char_cap", None),
+    }
 
 
 def discover_tasks() -> list[dict]:
@@ -65,6 +127,8 @@ def discover_tasks() -> list[dict]:
 
 
 def stage_sandbox(task_id: str, run_dir: Path) -> Path:
+    if not safe_task_id(task_id):
+        raise ValueError(f"unsafe task id: {task_id!r}")
     import os as _os
 
     def _copy_tree(src: Path, dst: Path) -> None:
@@ -285,6 +349,16 @@ def run_task(run_id: str, cfg: dict) -> None:
         # Surface streaming chunks to the UI (audit log -> SSE).
         object.__setattr__(settings, "audit_raw_stream", True)
         envelope = make_envelope(cfg["task_id"], cfg["timeout_sec"])
+        metadata = collect_run_metadata(cfg, settings)
+        entry["metadata"] = metadata
+        try:
+            (run_dir / "run.json").write_text(
+                json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            observer.audit_event("run.metadata_write_failed", error=str(exc))
+        observer.audit_event("run.metadata", **metadata)
 
         # Budget binds the running loop at construction, so AgentRunner must
         # be created inside the coroutine (not in the worker thread).
@@ -383,6 +457,7 @@ class Handler(BaseHTTPRequestHandler):
                 "reasoning_effort": entry.get("reasoning_effort", ""),
                 "phase_reasoning_efforts": entry.get("phase_reasoning_efforts", {}),
                 "structured_output_mode": entry.get("structured_output_mode", "auto"),
+                "metadata": entry.get("metadata", {}),
             }, ensure_ascii=False))
         elif self.path.startswith("/api/events/"):
             self._events(self.path.rsplit("/", 1)[-1])
@@ -427,7 +502,12 @@ class Handler(BaseHTTPRequestHandler):
             if not str(body.get(key, "")).strip():
                 self._send(400, json.dumps({"error": f"missing {key}"}))
                 return
-        if not (TASKS_DIR / body["task_id"]).is_dir():
+        task_id = str(body["task_id"]).strip()
+        if not safe_task_id(task_id):
+            self._send(400, json.dumps({"error": "unsafe task_id"}))
+            return
+        body["task_id"] = task_id
+        if not (TASKS_DIR / task_id).is_dir():
             self._send(400, json.dumps({"error": f"unknown task {body['task_id']}"}))
             return
         effort = str(body.get("reasoning_effort", "") or "").strip()

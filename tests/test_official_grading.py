@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -422,28 +423,73 @@ def test_server_grading_state_preserves_agent_outcome(tmp_path: Path, monkeypatc
         server.RUNS.pop(run_id, None)
 
 
+def test_collect_run_metadata_records_versions_without_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server
+
+    monkeypatch.setattr(server, "git_commit", lambda _repo: "test-commit")
+    monkeypatch.setattr(server, "file_sha256", lambda _path: "config-hash")
+    settings = SimpleNamespace(
+        max_model_calls=10,
+        max_tool_calls=20,
+        max_optimize_turns=3,
+        model_call_timeout_sec=2700,
+        reasoning_time_cap_sec=1800,
+        reasoning_char_cap=360000,
+    )
+    cfg = {
+        "model": "test-model",
+        "task_id": "generic-task",
+        "api_key": "secret-api-key",
+        "base_url": "https://secret.invalid/v1",
+        "reasoning_effort": "max",
+        "phase_reasoning_efforts": {"execute": "high"},
+        "structured_output_mode": "auto",
+        "verify": True,
+        "official_grade": True,
+        "grade_timeout_sec": 3600,
+    }
+
+    metadata = server.collect_run_metadata(cfg, settings)
+    serialized = json.dumps(metadata)
+
+    assert metadata["agent_commit"] == "test-commit"
+    assert metadata["harness_commit"] == "test-commit"
+    assert metadata["agent_config_sha256"] == "config-hash"
+    assert metadata["max_optimize_turns"] == 3
+    assert "secret-api-key" not in serialized
+    assert "secret.invalid" not in serialized
+
+
 def test_agent_subprocess_environment_excludes_grader_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import local_transport
 
     transport = LocalSandboxTransport(tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("MODEL_BASE_URL", "https://model.invalid/v1")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai.invalid/v1")
     monkeypatch.setenv("ASTRAEA_MODEL_NAME", "agent-model")
     captured: dict[str, str] = {}
 
-    class Result:
+    class Process:
         returncode = 0
-        stdout = b"ok"
-        stderr = b""
 
-    def fake_run(command, *, capture_output, timeout, env, check, cwd=None):
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            return b"ok", b""
+
+    def fake_popen(command, *, stdout, stderr, start_new_session, env, cwd):
         assert cwd == str(tmp_path)
+        assert start_new_session is True
         captured.update(env)
-        return Result()
+        return Process()
 
-    monkeypatch.setattr(local_transport.subprocess, "run", fake_run)
+    monkeypatch.setattr(local_transport.subprocess, "Popen", fake_popen)
     result = asyncio.run(transport.request({"type": "exec", "command": "echo ok"}))
     assert result["exit_code"] == 0
     assert "OPENAI_API_KEY" not in captured
+    assert "MODEL_BASE_URL" not in captured
+    assert "OPENAI_BASE_URL" not in captured
     assert "ASTRAEA_MODEL_NAME" not in captured
     path_parts = captured["PATH"].split(os.pathsep)
     assert path_parts[1] == str(Path(sys.executable).resolve().parent)

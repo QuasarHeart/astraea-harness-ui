@@ -9,9 +9,11 @@ import base64
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import tokenize
 from pathlib import Path
 from typing import Any
 
@@ -147,7 +149,11 @@ def python_shim_main() -> int:
     sandbox = Path(os.environ["ASTRAEA_SANDBOX_ROOT"]).resolve()
     args = sys.argv[1:]
     if not args:
-        os.execv(real, [real])
+        if sys.stdin.isatty():
+            os.execv(real, [real])
+        source = sys.stdin.read()
+        code = _python_shim_bootstrap(shim) + translate_virtual_paths(source, sandbox)
+        os.execv(real, [real, "-c", code])
 
     options: list[str] = []
     index = 0
@@ -185,6 +191,11 @@ def python_shim_main() -> int:
             os.execv(real, [real, *options])
         raw = args[index]
         rest = args[index + 1 :]
+        if raw == "-":
+            source = sys.stdin.read()
+            code = _python_shim_bootstrap(shim) + translate_virtual_paths(source, sandbox)
+            exec_options = [option for option in options if option != "--"]
+            os.execv(real, [real, *exec_options, "-c", code, *rest])
         script = Path(raw)
         if script.is_absolute():
             try:
@@ -198,9 +209,9 @@ def python_shim_main() -> int:
             script = Path.cwd() / script
         if not script.is_file():
             os.execv(real, [real, *options, raw, *rest])
-        translated = translate_virtual_paths(
-            script.read_text(encoding="utf-8"), sandbox
-        )
+        with tokenize.open(script) as handle:
+            source = handle.read()
+        translated = translate_virtual_paths(source, sandbox)
         fd, temporary = tempfile.mkstemp(
             prefix=".astraea-", suffix=".py", dir=script.parent
         )
@@ -302,9 +313,17 @@ class LocalSandboxTransport:
     @staticmethod
     def _is_sensitive_env(key: str) -> bool:
         upper = key.upper()
-        return upper.startswith("ASTRAEA_") or any(
-            marker in upper for marker in ("API_KEY", "TOKEN", "SECRET", "PASSWORD")
-        )
+        return upper.startswith(
+            (
+                "ASTRAEA_",
+                "MODEL_",
+                "OPENAI_",
+                "ANTHROPIC_",
+                "GEMINI_",
+                "GOOGLE_",
+                "AZURE_OPENAI_",
+            )
+        ) or any(marker in upper for marker in ("API_KEY", "TOKEN", "SECRET", "PASSWORD"))
 
     def _write_python_shim(self, directory: Path) -> dict[str, str]:
         real = Path(sys.executable).resolve()
@@ -353,12 +372,12 @@ class LocalSandboxTransport:
 
         def run() -> dict:
             try:
-                proc = subprocess.run(
+                proc = subprocess.Popen(
                     ["bash", "-c", translated],
                     cwd=str(cwd),
-                    capture_output=True,
-                    check=False,
-                    timeout=timeout,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
                     env={
                         **{
                             key: value
@@ -369,12 +388,31 @@ class LocalSandboxTransport:
                         "PYTHONUNBUFFERED": "1",
                     },
                 )
-                out = proc.stdout.decode("utf-8", errors="replace") + proc.stderr.decode(
+                try:
+                    stdout, stderr = proc.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    stdout, stderr = proc.communicate()
+                    out = stdout.decode("utf-8", errors="replace") + stderr.decode(
+                        "utf-8", errors="replace"
+                    )
+                    return {
+                        "ok": False,
+                        "exit_code": None,
+                        "output": self._back(out),
+                        "truncated": False,
+                        "timed_out": True,
+                    }
+                out = stdout.decode("utf-8", errors="replace") + stderr.decode(
                     "utf-8", errors="replace"
                 )
                 out = self._back(out)
                 truncated = len(out) > MAX_OUTPUT
                 return {
+                    "ok": proc.returncode == 0,
                     "exit_code": proc.returncode,
                     "output": out[:MAX_OUTPUT],
                     "truncated": truncated,
@@ -383,6 +421,7 @@ class LocalSandboxTransport:
             except subprocess.TimeoutExpired as exc:
                 output = (exc.output or b"").decode("utf-8", errors="replace") if exc.output else ""
                 return {
+                    "ok": False,
                     "exit_code": None,
                     "output": self._back(output),
                     "truncated": False,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -217,6 +218,80 @@ def test_output_path_restoration_does_not_rewrite_host_prefixes(tmp_path: Path) 
     assert restored == f"{tmp_path}/app2/keep.txt /app/files/report.txt"
 
 
+def test_exec_translates_python_stdin_source(tmp_path: Path) -> None:
+    (tmp_path / "app" / "files").mkdir(parents=True)
+    transport = LocalSandboxTransport(tmp_path)
+
+    result = asyncio.run(
+        transport.request(
+            {
+                "type": "exec",
+                "command": (
+                    "python3 - <<'PY'\n"
+                    "from pathlib import Path\n"
+                    "Path('/app/files/stdin.txt').write_text('stdin')\n"
+                    "print('stdin-ok')\n"
+                    "PY"
+                ),
+            }
+        )
+    )
+
+    assert result["exit_code"] == 0
+    assert result["output"].strip() == "stdin-ok"
+    assert (tmp_path / "app" / "files" / "stdin.txt").read_text() == "stdin"
+
+
+def test_exec_timeout_kills_child_process_group(tmp_path: Path) -> None:
+    (tmp_path / "app" / "files").mkdir(parents=True)
+    transport = LocalSandboxTransport(tmp_path)
+
+    result = asyncio.run(
+        transport.request(
+            {
+                "type": "exec",
+                "command": (
+                    "(sleep 1; echo leaked > /app/files/leak.txt) & "
+                    "sleep 10"
+                ),
+                "timeout_sec": 0.2,
+            }
+        )
+    )
+    time.sleep(1.2)
+
+    assert result["timed_out"] is True
+    assert result["ok"] is False
+    assert not (tmp_path / "app" / "files" / "leak.txt").exists()
+
+
+def test_file_tools_reject_symlink_escape(tmp_path: Path) -> None:
+    sandbox = tmp_path / "sandbox"
+    world = sandbox / "app" / "files"
+    world.mkdir(parents=True)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    (world / "link.txt").symlink_to(outside)
+    transport = LocalSandboxTransport(sandbox)
+
+    read_result = asyncio.run(
+        transport.request({"type": "read_file", "path": "/app/files/link.txt"})
+    )
+    write_result = asyncio.run(
+        transport.request(
+            {
+                "type": "write_file",
+                "path": "/app/files/link.txt",
+                "content_b64": base64.b64encode(b"changed").decode("ascii"),
+            }
+        )
+    )
+
+    assert read_result["ok"] is False
+    assert write_result["ok"] is False
+    assert outside.read_text(encoding="utf-8") == "secret"
+
+
 def test_stage_sandbox_keeps_one_writable_world(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -236,3 +311,13 @@ def test_stage_sandbox_keeps_one_writable_world(
     assert sandbox_host_path(sandbox, "/filesystem/input.txt") == (
         sandbox / "app" / "files" / "input.txt"
     )
+
+
+def test_stage_sandbox_rejects_task_id_path_traversal(tmp_path: Path) -> None:
+    import server
+
+    with pytest.raises(ValueError, match="unsafe task id"):
+        server.stage_sandbox("../outside", tmp_path / "run")
+    assert server.safe_task_id("data-center-site-model") is True
+    assert server.safe_task_id("../outside") is False
+    assert server.safe_task_id("a/b") is False
