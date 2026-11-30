@@ -38,7 +38,7 @@ ASTRAEA_UI_PYTHON=/path/to/python ./run.sh
 ## 架构
 
 ```mermaid
-%%{init: {"themeVariables": {"fontSize": "12px"}, "flowchart": {"htmlLabels": true, "nodeSpacing": 16, "rankSpacing": 26, "curve": "basis"}}}%%
+%%{init: {"themeVariables": {"fontSize": "10px"}, "flowchart": {"htmlLabels": true, "nodeSpacing": 16, "rankSpacing": 26, "curve": "basis"}}}%%
 flowchart TB
     Browser["Browser UI"] -->|"HTTP / SSE"| Server["harness-ui Server"]
     Server --> Runner["AgentRunner"]
@@ -48,6 +48,7 @@ flowchart TB
 
     Runner --> Observer["Observer / Audit"]
     Observer --> Audit["JSONL Audit"]
+    Observer --> Meta["run.json / run.metadata"]
     Audit -.-> Server
 
     Server --> Export["Artifact Exporter"]
@@ -83,7 +84,7 @@ flowchart TB
 4. 调用 `ple/eval/run.py --artifacts`；
 5. 由 Harbor 在独立容器运行原版 verifier。
 
-评分日志写在 evaluator `--out` 之外的 staging 根目录，运行结束后镜像到 `grading/official/grader.log`，不会因日志文件提前创建输出目录而导致官方 runner 拒绝启动。evaluator 非零退出时，UI 错误信息保留退出码和原始 log tail；Agent 的 completed、blocked、budget_exceeded、cancelled、error 终态与 grader 结果分开回传。
+评分日志位于 evaluator `--out` 之外的 staging 根目录，运行结束后镜像到 `grading/official/grader.log`，保持 evaluator 输出目录在启动前为空。evaluator 非零退出时，UI 错误信息保留退出码和原始 log tail；Agent 的 completed、blocked、budget_exceeded、cancelled、error 终态与 grader 结果分开回传。
 
 本机需要可用的 `uv`、Harbor 和 Docker daemon；`rubric` / `checks-judge` 还需要 judge 配置。结果保存在：
 
@@ -117,7 +118,7 @@ uv run python eval/run.py ../astraea-agent \
 
 - 本地沙箱仍以宿主用户权限运行 shell，**不是安全隔离边界**，只用于可信任务。
 - 文件 API 会拒绝解析后逃逸 sandbox 的符号链接；命令超时会杀死整个进程组；模型 endpoint、API Key、Token 等敏感环境变量不会进入沙箱子进程。
-- 需要真实隔离时使用官方 PLE task 容器；harness-ui 当前尚未提供 Docker transport。
+- 官方 PLE task 容器由 `ple/eval/run.py` 链路提供。
 - `runs/`、`.env*`、虚拟环境、日志、数据库和缓存均已加入 `.gitignore`。
 - 不要提交 API Key、Token、`local.env`、审计日志、grader 产物或任务答案。
 
