@@ -279,9 +279,12 @@ def test_grade_run_official_success_path(tmp_path: Path, monkeypatch: pytest.Mon
     def fake_run(command, env, log_path, timeout):
         assert command == ["official-eval"]
         assert timeout == 900
-        log_path.parent.mkdir(parents=True, exist_ok=True)
+        assert log_path == Path(staging.name) / "grader.log"
+        assert not (Path(staging.name) / "official").exists()
         log_path.write_text("official verifier log\n")
-        log_path.with_name("results.json").write_text(
+        official = Path(staging.name) / "official"
+        official.mkdir()
+        (official / "results.json").write_text(
             json.dumps(
                 {
                     "score": 0.42,
@@ -324,6 +327,61 @@ def test_grade_run_official_success_path(tmp_path: Path, monkeypatch: pytest.Mon
     assert json.loads((tmp_path / "grading/official/results.json").read_text())["score"] == 0.42
     assert (tmp_path / "grading/official/grader.log").read_text() == "official verifier log\n"
     assert not Path(staging.name).exists()
+
+
+def test_grade_run_surfaces_official_log_on_nonzero_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = og.load_task_spec("data-center-site-model")
+    staging = tempfile.TemporaryDirectory(prefix="grade-failure-", dir=tmp_path)
+    exported = og.ExportResult(
+        task=spec,
+        entry=tmp_path / "grading/entry",
+        artifacts=tmp_path / "grading/entry/artifacts",
+        official_out=tmp_path / "grading/official",
+        changed_files=[],
+        deleted_files=[],
+        skipped=[],
+        collect_hooks=[],
+        review_lines=[],
+        warnings=[],
+        _staging=staging,
+    )
+    monkeypatch.setattr(og, "export_artifacts", lambda *args, **kwargs: exported)
+    monkeypatch.setattr(og, "_require_official_tools", lambda: None)
+    monkeypatch.setattr(og, "build_official_command", lambda value: ["official-eval"])
+    monkeypatch.setattr(og, "grading_environment", lambda cfg, needs: {})
+
+    def fake_run(command, env, log_path, timeout):
+        assert log_path == Path(staging.name) / "grader.log"
+        assert not (Path(staging.name) / "official").exists()
+        log_path.write_text("REFUSED: --out is not empty\n")
+        return 1
+
+    monkeypatch.setattr(og, "_run_official", fake_run)
+    summary = og.grade_run(tmp_path, spec.id, "done", "completed", {})
+
+    assert summary["status"] == "failed"
+    assert summary["returncode"] == 1
+    assert "official evaluator exited 1" in summary["error"]
+    assert "REFUSED: --out is not empty" in summary["error"]
+    assert (tmp_path / "grading/official/grader.log").read_text() == (
+        "REFUSED: --out is not empty\n"
+    )
+    assert not Path(staging.name).exists()
+
+
+def test_server_terminal_status_distinguishes_incomplete_outcomes() -> None:
+    import server
+
+    assert server.terminal_status("completed") == ("completed", "task.completed")
+    assert server.terminal_status("error") == ("error", "task.error")
+    assert server.terminal_status("budget_exceeded") == (
+        "budget_exceeded",
+        "task.failed",
+    )
+    assert server.terminal_status("blocked") == ("blocked", "task.failed")
+    assert server.terminal_status("cancelled") == ("cancelled", "task.failed")
 
 
 def test_server_grading_state_preserves_agent_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

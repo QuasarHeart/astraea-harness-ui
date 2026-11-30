@@ -90,6 +90,11 @@ class ExportResult:
         staging = self.staging_dir
         return staging / "official" if staging is not None else self.official_out
 
+    @property
+    def evaluator_log(self) -> Path:
+        staging = self.staging_dir
+        return staging / "grader.log" if staging is not None else self.official_out / "grader.log"
+
     def cleanup_staging(self) -> None:
         if self._staging is not None:
             self._staging.cleanup()
@@ -355,6 +360,10 @@ def _sync_grading_outputs(exported: ExportResult) -> None:
         return
     _replace_tree(staging / "entry", exported.entry)
     _replace_tree(staging / "official", exported.official_out)
+    log_path = staging / "grader.log"
+    if log_path.is_file():
+        exported.official_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(log_path, exported.official_out / "grader.log")
 
 
 def export_artifacts(
@@ -744,11 +753,19 @@ def grade_run(
         returncode = _run_official(
             command,
             env,
-            exported.evaluator_out / "grader.log",
+            exported.evaluator_log,
             int(cfg.get("grade_timeout_sec", 3600)),
         )
         summary["returncode"] = returncode
-        parsed = parse_official_results(exported.evaluator_out / "results.json", task_id)
+        try:
+            parsed = parse_official_results(exported.evaluator_out / "results.json", task_id)
+        except GradingError as exc:
+            if returncode != 0:
+                detail = _log_tail(exported.evaluator_log)[-4000:].strip() or str(exc)
+                raise GradingError(
+                    f"official evaluator exited {returncode}: {detail}"
+                ) from exc
+            raise
         summary.update(parsed)
         summary["status"] = "completed"
         summary["grader_status"] = "completed"
@@ -781,7 +798,7 @@ def grade_run(
         summary["measured"] = False
         summary["error"] = f"{type(exc).__name__}: {exc}"[:4000]
         log_path = (
-            exported.evaluator_out / "grader.log"
+            exported.evaluator_log
             if exported is not None
             else run_dir / str(summary.get("log_path") or "")
         )

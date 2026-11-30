@@ -126,6 +126,14 @@ def _push(entry: dict, item: dict) -> None:
         pass
 
 
+def terminal_status(outcome: str) -> tuple[str, str]:
+    if outcome == "completed":
+        return "completed", "task.completed"
+    if outcome == "error":
+        return "error", "task.error"
+    return outcome or "failed", "task.failed"
+
+
 def run_grading_stage(run_id: str, cfg: dict) -> dict:
     """Runs after the Agent, outside its process and verifier visibility."""
     entry = RUNS[run_id]
@@ -280,7 +288,7 @@ def run_task(run_id: str, cfg: dict) -> None:
 
         # Budget binds the running loop at construction, so AgentRunner must
         # be created inside the coroutine (not in the worker thread).
-        async def amain() -> str:
+        async def amain() -> tuple[str, str, str]:
             from astraea_agent.models import ModelGateway, profile_for
             profile = profile_for(cfg["model"], settings)
             if cfg.get("reasoning_effort") or any(
@@ -292,17 +300,27 @@ def run_task(run_id: str, cfg: dict) -> None:
                 object.__setattr__(profile, "supports_reasoning_effort", True)
             gateway = ModelGateway(settings, profile, observer, client=client)
             runner = AgentRunner(envelope, transport, settings, observer, gateway=gateway)
-            return await runner.run()
+            final = await runner.run()
+            return final, runner.outcome, runner.state.current_phase
 
         tail.start()
-        final = asyncio.run(amain())
-        entry["status"] = "completed"
-        entry["agent_status"] = "completed"
+        final, outcome, phase = asyncio.run(amain())
+        status, event_name = terminal_status(outcome)
+        entry["status"] = status
+        entry["agent_status"] = outcome
+        entry["phase"] = phase
         entry["final_message"] = final
-        _push(entry, {"source": "emit", "name": "task.completed",
-                     "data": {"final_message": final[:4000],
-                              "grader_status": "queued" if cfg.get("official_grade", True) else "not_run",
-                              "score": None}, "ts": time.time()})
+        event_data = {
+            "final_message": final[:4000],
+            "outcome": outcome,
+            "phase": phase,
+            "grader_status": "queued" if cfg.get("official_grade", True) else "not_run",
+            "score": None,
+        }
+        if event_name == "task.error":
+            event_data["error"] = final[:4000]
+        _push(entry, {"source": "emit", "name": event_name,
+                     "data": event_data, "ts": time.time()})
     except Exception as exc:  # noqa: BLE001
         entry["status"] = "error"
         entry["agent_status"] = "error"
@@ -349,6 +367,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, json.dumps({
                 "run_id": run_id, "status": entry.get("status", "running"),
+                "phase": entry.get("phase", ""),
+                "outcome": entry.get("agent_status", entry.get("status", "running")),
                 "sandbox": str(entry["sandbox"]),
                 "final_message": entry.get("final_message", ""),
                 "error": entry.get("error", ""),

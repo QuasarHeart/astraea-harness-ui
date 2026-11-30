@@ -82,6 +82,8 @@ flowchart TB
 4. 调用 `ple/eval/run.py --artifacts`；
 5. 由 Harbor 在独立容器运行原版 verifier。
 
+评分日志写在 evaluator `--out` 之外的 staging 根目录，运行结束后镜像到 `grading/official/grader.log`，不会因日志文件提前创建输出目录而导致官方 runner 拒绝启动。evaluator 非零退出时，UI 错误信息保留退出码和原始 log tail；Agent 的 completed、blocked、budget_exceeded、cancelled、error 终态与 grader 结果分开回传。
+
 本机需要可用的 `uv`、Harbor 和 Docker daemon；`rubric` / `checks-judge` 还需要 judge 配置。结果保存在：
 
 ```text
